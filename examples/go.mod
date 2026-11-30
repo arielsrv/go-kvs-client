@@ -10,7 +10,7 @@ replace github.com/arielsrv/go-kvs-client => ../
 
 require (
 	github.com/arielsrv/go-kvs-client v1.4.0
-	github.com/aws/aws-sdk-go-v2/config v1.33.9
+	github.com/aws/aws-sdk-go-v2/config v1.33.22
 	go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws v0.72.0
 )
 
