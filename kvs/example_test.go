@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/arielsrv/go-kvs-client/kvs"
 	"github.com/arielsrv/go-kvs-client/kvs/model"
 	"github.com/arielsrv/go-kvs-client/kvs/redis"
@@ -75,4 +78,45 @@ func ExampleKVSClient_BulkSaveWithContext() {
 	// Unordered output:
 	// 1 Jane
 	// 2 John
+}
+
+func ExampleWithMeterProvider() {
+	ctx := context.Background()
+
+	// In an application, use a provider with a periodic reader that exports
+	// to your collector instead.
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+
+	client := kvs.NewKVSClient[model.UserDTO](
+		redis.NewBuilder(redis.WithKeyPrefix("__kvs:users")).FakeBuild(),
+		kvs.WithMeterProvider(provider),
+	)
+
+	_ = client.Save("1", model.NewUserDTO("Jane", "Doe"))
+	_, _ = client.Get("1")                         // hit
+	_, _ = client.Get("2")                         // miss
+	_, _ = client.BulkGet([]string{"1", "2", "3"}) // 1 hit, 2 misses
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &rm); err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, m := range rm.ScopeMetrics[0].Metrics {
+		sum, ok := m.Data.(metricdata.Sum[int64])
+		if !ok {
+			continue
+		}
+		for _, dp := range sum.DataPoints {
+			operation, _ := dp.Attributes.Value("kvs.operation")
+			result, _ := dp.Attributes.Value("kvs.result")
+			fmt.Println(m.Name, operation.AsString(), result.AsString(), dp.Value)
+		}
+	}
+	// Unordered output:
+	// kvs.client.lookups get hit 1
+	// kvs.client.lookups get miss 1
+	// kvs.client.lookups bulk_get hit 1
+	// kvs.client.lookups bulk_get miss 2
 }

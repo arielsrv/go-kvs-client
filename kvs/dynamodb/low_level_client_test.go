@@ -16,7 +16,7 @@ type Test struct {
 }
 
 func TestClient_SaveAndGet(t *testing.T) {
-	lowLevelClient := kvs.NewLowLevelClientProxy(dynamodb.NewLowLevelClient(dynamodb.NewAWSFakeClient(), "__kvs-test"))
+	lowLevelClient := dynamodb.NewLowLevelClient(dynamodb.NewAWSFakeClient(), "__kvs-test")
 
 	input := struct {
 		Key   string

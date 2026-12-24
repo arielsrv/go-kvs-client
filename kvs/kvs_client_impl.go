@@ -3,26 +3,39 @@ package kvs
 import (
 	"context"
 	"time"
+
+	"go.opentelemetry.io/otel"
 )
 
 // KVSClient is the backend-agnostic, generic implementation of [Client].
 // It delegates storage to any [LowLevelClient] (DynamoDB, Redis, …) and adds:
 //
 //   - type-safe JSON (un)marshaling of values of type T,
+//
 //   - context-aware variants of every method,
+//
 //   - per-item TTLs on top of the backend's default.
 //
-// Tracing and metrics come from the backend: see the dynamodb and redis
-// packages.
+//   - a lookups counter that tells hits from misses (see the package
+//     documentation).
+//
+// Transport-level tracing and metrics come from the backend: see the dynamodb
+// and redis packages.
 type KVSClient[T any] struct {
-	lowLevelClient LowLevelClientProxy
+	lowLevelClient LowLevelClient
+	metrics        *lookupMetrics
 }
 
 // NewKVSClient creates a new KVSClient backed by the provided LowLevelClient.
-// Calls go through a [LowLevelClientProxy] wrapping lowLevelClient.
-func NewKVSClient[T any](lowLevelClient LowLevelClient) *KVSClient[T] {
+func NewKVSClient[T any](lowLevelClient LowLevelClient, opts ...Option) *KVSClient[T] {
+	options := clientOptions{meterProvider: otel.GetMeterProvider()}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	return &KVSClient[T]{
-		lowLevelClient: NewLowLevelClientProxy(lowLevelClient),
+		lowLevelClient: lowLevelClient,
+		metrics:        newLookupMetrics(options.meterProvider, lowLevelClient.ContainerName()),
 	}
 }
 
@@ -61,6 +74,13 @@ func (r KVSClient[T]) BulkSave(items []T, keyMapper KeyMapperFunc[T], ttl ...tim
 // The context can be used for cancellation and timeouts.
 // Returns a pointer to the item if found, or an error if not found or if retrieval fails.
 func (r KVSClient[T]) GetWithContext(ctx context.Context, key string) (*T, error) {
+	value, err := r.get(ctx, key)
+	r.metrics.recordGet(ctx, err)
+
+	return value, err
+}
+
+func (r KVSClient[T]) get(ctx context.Context, key string) (*T, error) {
 	item, err := r.lowLevelClient.GetWithContext(ctx, key)
 	if err != nil {
 		return nil, err
@@ -85,18 +105,25 @@ func (r KVSClient[T]) BulkGetWithContext(ctx context.Context, keys []string) ([]
 
 	items, err := r.lowLevelClient.BulkGetWithContext(ctx, keys)
 	if err != nil {
+		r.metrics.record(ctx, OperationBulkGet, ResultError, len(keys))
 		return nil, err
 	}
 
+	failed := 0
 	for item := range items.All() {
 		value := new(T)
 		mErr := item.TryGetValueAsObjectType(&value)
 		if mErr != nil {
+			failed++
 			continue
 		}
 
 		result = append(result, *value)
 	}
+
+	r.metrics.record(ctx, OperationBulkGet, ResultHit, len(result))
+	r.metrics.record(ctx, OperationBulkGet, ResultError, failed)
+	r.metrics.record(ctx, OperationBulkGet, ResultMiss, len(keys)-items.Len())
 
 	return result, nil
 }
