@@ -21,8 +21,8 @@ import (
 //   - TTL is honoured on a per-item basis (item.TTL takes precedence over the
 //     builder default; an item whose TTL is already in the past is skipped).
 //   - Concurrent reads for the same key are de-duplicated via singleflight.
-//   - Bulk operations are capped at MaxBulkKeys keys to preserve a consistent
-//     contract with the DynamoDB implementation (kvs.ErrTooManyKeys).
+//   - Bulk reads are capped at [MaxBulkKeys] keys to preserve a consistent
+//     contract with the DynamoDB implementation ([kvs.ErrTooManyKeys]).
 //   - Keys are automatically namespaced with the configured key prefix.
 type LowLevelClient struct {
 	client    Client
@@ -58,8 +58,7 @@ func (r *LowLevelClient) TTL() time.Duration {
 
 // ContainerName implements kvs.LowLevelClient.
 // For Redis, the "container" is conceptually the configured key prefix
-// (or the literal string "redis" when no prefix is set). It is used for
-// metrics and logging only.
+// (or the literal string "redis" when no prefix is set).
 func (r *LowLevelClient) ContainerName() string {
 	if r.keyPrefix == "" {
 		return "redis"

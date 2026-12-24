@@ -1,46 +1,40 @@
-// Package dynamodb provides an AWS DynamoDB implementation of the kvs.KVSClient interface.
+// Package dynamodb implements [kvs.LowLevelClient] on top of AWS DynamoDB.
 //
-// This package contains the necessary components to interact with AWS DynamoDB as a key-value store.
-// It implements the generic interface defined in the parent kvs package, allowing for seamless
-// integration with DynamoDB while maintaining the type-safety and convenience of the KVS client.
+// Each item is stored in a single table as three attributes: the key
+// ([KeyName]), the JSON-encoded value ([ValueName]) and, when set, the
+// expiration as a Unix timestamp ([TTLName]). Enable DynamoDB's Time to Live
+// on the [TTLName] attribute for expired items to be removed.
 //
-// Key Components:
-//   - LowLevelClient: Handles direct interactions with DynamoDB
-//   - AWSClient: Interface for AWS SDK operations
-//   - Builder: Constructs DynamoDB-specific requests
-//   - Resolver: Processes DynamoDB responses into application objects
+// # Usage
 //
-// The package supports all operations defined in the kvs.KVSClient interface, including:
-//   - Individual and bulk item retrieval
-//   - Individual and bulk item storage
-//   - Context-aware operations for proper timeout and cancellation handling
-//   - TTL (Time To Live) settings for automatic item expiration
+// Configure a [Builder] and build it with an [aws.Config]:
 //
-// Usage:
-//
-// To use the DynamoDB implementation, you typically create a client through the parent kvs package:
-//
-//	import (
-//	    "github.com/aws/aws-sdk-go-v2/config"
-//	    "github.com/aws/aws-sdk-go-v2/service/dynamodb"
-//	    "gitlab.com/iskaypetcom/digital/sre/tools/dev/go-kvs-client/kvs"
-//	)
-//
-//	// Load AWS configuration
-//	cfg, err := config.LoadDefaultConfig(context.TODO())
+//	cfg, err := config.LoadDefaultConfig(ctx)
 //	if err != nil {
-//	    // Handle error
+//		return err
 //	}
 //
-//	// Create DynamoDB client
-//	dynamoClient := dynamodb.NewFromConfig(cfg)
-//
-//	// Create KVS client with DynamoDB backend
-//	client := kvs.NewKVSClient[MyType](
-//	    kvs.WithAWSClient(dynamoClient),
-//	    kvs.WithTableName("my-table"),
+//	client := kvs.NewKVSClient[User](
+//		dynamodb.NewBuilder(
+//			dynamodb.WithContainerName("users"),
+//			dynamodb.WithTTL(24*time.Hour),
+//		).Build(cfg),
 //	)
 //
-// The package also provides testing utilities like AWS fake clients for unit testing.
-// Cambiar referencia de import en doc.go
+// [WithContainerName] sets the table name, used as is. [WithEndpointResolver]
+// points the client at another endpoint, such as LocalStack.
+//
+// # Tracing
+//
+// The package does not instrument requests itself. To trace them, add the
+// OpenTelemetry middlewares to the AWS config before building:
+//
+//	otelaws.AppendMiddlewares(&cfg.APIOptions)
+//
+// # Testing
+//
+// [Builder.FakeBuild] returns a client backed by [AWSFakeClient], an in-memory
+// implementation of [AWSClient] that needs no DynamoDB instance.
+//
+// [aws.Config]: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/aws#Config
 package dynamodb

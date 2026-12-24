@@ -18,8 +18,8 @@ type Item struct {
 }
 
 // NewItem creates a new Item with the specified key and value.
-// Optional TTL (Time To Live) in seconds can be provided to automatically expire the item.
-// The TTL is converted to a Unix timestamp by adding it to the current time.
+// An optional TTL, relative to now, is converted to the Unix timestamp at which
+// the item expires. A non-positive TTL leaves the item without expiration.
 // Returns a pointer to the new Item.
 func NewItem(key string, value any, ttl ...time.Duration) *Item {
 	item := &Item{

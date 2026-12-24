@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// MaxBulkKeys is the maximum number of keys allowed in a bulk operation.
+// MaxBulkKeys is the maximum number of keys allowed in a bulk read.
 // It mirrors the limit enforced by the DynamoDB backend so that the public
 // kvs.Client[T] contract is consistent across providers.
 const MaxBulkKeys = 100
