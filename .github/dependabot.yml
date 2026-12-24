@@ -13,6 +13,10 @@ updates:
     directory: /examples
     schedule:
       interval: daily
+  - package-ecosystem: gomod
+    directory: /tools
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
