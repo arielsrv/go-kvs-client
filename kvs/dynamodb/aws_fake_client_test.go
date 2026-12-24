@@ -60,15 +60,33 @@ func TestAWSFakeClient_GetItem_NonStringKey_ReturnsErrConvert(t *testing.T) {
 	require.ErrorIs(t, err, kvs.ErrConvert)
 }
 
-func TestAWSFakeClient_BatchGetItem_UnknownTable_ReturnsErrNilItem(t *testing.T) {
-	fake := newFake()
+func TestAWSFakeClient_BatchGetItem_NotExactlyOneTable_ReturnsErrNilItem(t *testing.T) {
+	for name, requestItems := range map[string]map[string]types.KeysAndAttributes{
+		"no table":       {},
+		"several tables": {"users": {}, "orders": {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newFake().BatchGetItem(context.Background(), &awsdynamodb.BatchGetItemInput{
+				RequestItems: requestItems,
+			})
+			require.ErrorIs(t, err, kvs.ErrNilItem)
+		})
+	}
+}
 
-	_, err := fake.BatchGetItem(context.Background(), &awsdynamodb.BatchGetItemInput{
-		RequestItems: map[string]types.KeysAndAttributes{
-			"some-other-table": {Keys: nil},
-		},
-	})
-	require.ErrorIs(t, err, kvs.ErrNilItem)
+// FakeBuild accepts any container name, so the fake must serve bulk requests
+// for whatever table they target.
+func TestAWSFakeClient_BulkOperations_AnyTableName(t *testing.T) {
+	client := dynamodb.NewBuilder(dynamodb.WithContainerName("users-table")).FakeBuild()
+
+	items := new(kvs.Items)
+	items.Add(kvs.NewItem("1", "one"))
+	items.Add(kvs.NewItem("2", "two"))
+	require.NoError(t, client.BulkSave(items))
+
+	got, err := client.BulkGet([]string{"1", "2", "3"})
+	require.NoError(t, err)
+	require.Equal(t, 2, got.Len())
 }
 
 func TestAWSFakeClient_BatchGetItem_MissingKeyAttribute_ReturnsErrInternal(t *testing.T) {
@@ -118,15 +136,18 @@ func TestAWSFakeClient_BatchGetItem_MissingKeys_AreSkippedNotErrored(t *testing.
 	require.Empty(t, out.Responses[fakeTableName])
 }
 
-func TestAWSFakeClient_BatchWriteItem_UnknownTable_ReturnsErrInternal(t *testing.T) {
-	fake := newFake()
-
-	_, err := fake.BatchWriteItem(context.Background(), &awsdynamodb.BatchWriteItemInput{
-		RequestItems: map[string][]types.WriteRequest{
-			"some-other-table": {},
-		},
-	})
-	require.ErrorIs(t, err, kvs.ErrInternal)
+func TestAWSFakeClient_BatchWriteItem_NotExactlyOneTable_ReturnsErrInternal(t *testing.T) {
+	for name, requestItems := range map[string]map[string][]types.WriteRequest{
+		"no table":       {},
+		"several tables": {"users": {}, "orders": {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newFake().BatchWriteItem(context.Background(), &awsdynamodb.BatchWriteItemInput{
+				RequestItems: requestItems,
+			})
+			require.ErrorIs(t, err, kvs.ErrInternal)
+		})
+	}
 }
 
 func TestAWSFakeClient_BatchWriteItem_NilPutRequest_ReturnsErrInternal(t *testing.T) {

@@ -95,7 +95,8 @@ func (r AWSFakeClient) GetItem(
 
 // BatchGetItem implements the AWSClient interface for retrieving multiple items.
 // It extracts the keys from the input parameters and retrieves the corresponding values from the cache.
-// Returns a collection of items that were found, or an error if the keys cannot be found in the request,
+// The request must target exactly one table, under any name.
+// Returns a collection of items that were found, or an error if the request does not target exactly one table,
 // a key cannot be converted to the expected type, or a cache operation fails.
 // If a key is not found in the cache, it is skipped without returning an error.
 func (r AWSFakeClient) BatchGetItem(
@@ -103,14 +104,14 @@ func (r AWSFakeClient) BatchGetItem(
 	params *dynamodb.BatchGetItemInput,
 	_ ...func(*dynamodb.Options),
 ) (*dynamodb.BatchGetItemOutput, error) {
-	records, found := params.RequestItems[r.getContainerName()]
+	tableName, records, found := requestTable(params.RequestItems)
 	if !found {
 		return nil, kvs.ErrNilItem
 	}
 
 	batchGetItemOutput := new(dynamodb.BatchGetItemOutput)
-	batchGetItemOutput.Responses = make(map[string][]map[string]types.AttributeValue, len(records.Keys))
-	batchGetItemOutput.Responses[r.getContainerName()] = []map[string]types.AttributeValue{}
+	batchGetItemOutput.Responses = make(map[string][]map[string]types.AttributeValue, 1)
+	batchGetItemOutput.Responses[tableName] = []map[string]types.AttributeValue{}
 
 	for i := range records.Keys {
 		key, exist := records.Keys[i][KeyName]
@@ -131,8 +132,8 @@ func (r AWSFakeClient) BatchGetItem(
 			return nil, err
 		}
 
-		batchGetItemOutput.Responses[r.getContainerName()] = append(
-			batchGetItemOutput.Responses[r.getContainerName()],
+		batchGetItemOutput.Responses[tableName] = append(
+			batchGetItemOutput.Responses[tableName],
 			[]map[string]types.AttributeValue{
 				{
 					KeyName: &types.AttributeValueMemberS{
@@ -148,15 +149,25 @@ func (r AWSFakeClient) BatchGetItem(
 	return batchGetItemOutput, nil
 }
 
-// getContainerName returns the name of the container or service that this client interacts with.
-// For the fake client, this is always "__kvs-test".
-func (r AWSFakeClient) getContainerName() string {
-	return "__kvs-test"
+// requestTable returns the only table a batch request targets. The fake holds a
+// single table under any name, so a request for zero or several tables is
+// rejected.
+func requestTable[V any](requestItems map[string]V) (string, V, bool) {
+	if len(requestItems) == 1 {
+		for tableName, records := range requestItems {
+			return tableName, records, true
+		}
+	}
+
+	var zero V
+
+	return "", zero, false
 }
 
 // BatchWriteItem implements the AWSClient interface for storing multiple items.
 // It extracts the keys and values from the input parameters and stores them in the cache.
-// Returns an error if the items cannot be found in the request, a key or value cannot be
+// The request must target exactly one table, under any name.
+// Returns an error if the request does not target exactly one table, a key or value cannot be
 // converted to the expected type, or a cache operation fails.
 // Only PutRequest operations are supported; DeleteRequest operations will return an error.
 func (r AWSFakeClient) BatchWriteItem(
@@ -164,7 +175,7 @@ func (r AWSFakeClient) BatchWriteItem(
 	params *dynamodb.BatchWriteItemInput,
 	_ ...func(*dynamodb.Options),
 ) (*dynamodb.BatchWriteItemOutput, error) {
-	records, found := params.RequestItems[r.getContainerName()]
+	_, records, found := requestTable(params.RequestItems)
 	if !found {
 		return nil, kvs.ErrInternal
 	}

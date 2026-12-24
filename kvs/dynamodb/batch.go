@@ -1,0 +1,63 @@
+package dynamodb
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/arielsrv/go-kvs-client/kvs"
+)
+
+// ErrUnprocessed is returned by bulk operations when DynamoDB still leaves
+// keys or items unprocessed (throttling, response size limits) after
+// [MaxBatchAttempts] requests. Nothing is silently dropped: a bulk read never
+// reports an unprocessed key as missing, and a bulk save never reports an
+// unwritten item as saved.
+const ErrUnprocessed = kvs.KeyValueError("[kvs]: dynamodb left items unprocessed")
+
+// MaxBatchAttempts is the number of requests a bulk operation sends, the first
+// one included, before it gives up on unprocessed keys or items.
+const MaxBatchAttempts = 5
+
+// batchRetryBaseDelay is the wait before the first retry. It doubles on every
+// retry, as AWS recommends for unprocessed batch items. A variable so tests
+// can shorten it.
+var batchRetryBaseDelay = 50 * time.Millisecond
+
+// waitBeforeRetry sleeps for the backoff of the given retry (1 for the first
+// one), or returns the context's error if it is done first.
+func waitBeforeRetry(ctx context.Context, retry int) error {
+	timer := time.NewTimer(batchRetryBaseDelay << (retry - 1))
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func unprocessedError(count int) error {
+	return fmt.Errorf("%w: %d left after %d attempts", ErrUnprocessed, count, MaxBatchAttempts)
+}
+
+func countKeys(requestItems map[string]types.KeysAndAttributes) int {
+	count := 0
+	for _, keys := range requestItems {
+		count += len(keys.Keys)
+	}
+
+	return count
+}
+
+func countWrites(requestItems map[string][]types.WriteRequest) int {
+	count := 0
+	for _, writes := range requestItems {
+		count += len(writes)
+	}
+
+	return count
+}

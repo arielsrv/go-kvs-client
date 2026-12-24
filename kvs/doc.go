@@ -50,4 +50,33 @@
 //	}
 //
 // Bulk reads skip keys that are not found instead of failing.
+//
+// # Metrics
+//
+// [KVSClient] counts key lookups with the OpenTelemetry counter
+// kvs.client.lookups ([LookupsMetricName]), under the [MeterName] scope. Its
+// attributes are:
+//
+//   - kvs.container: the backend's [LowLevelClient.ContainerName], such as the
+//     DynamoDB table or the Redis key prefix.
+//   - kvs.operation: [OperationGet] or [OperationBulkGet].
+//   - kvs.result: [ResultHit], [ResultMiss] (the key does not exist) or
+//     [ResultError] (the lookup failed or the value could not be decoded
+//     into T).
+//
+// Each key counts once, so a bulk read of three keys that finds two records
+// two hits and one miss. A failed bulk read counts every key as an error.
+// Saves are not counted.
+//
+// The counter uses the global MeterProvider, which records nothing until the
+// application sets one with [otel.SetMeterProvider]. Pass [WithMeterProvider]
+// to use another. Latency, errors and connection pool metrics of the backend
+// itself come from its own instrumentation: see the dynamodb and redis
+// packages.
+//
+// The container name is read once, on the first lookup. Strict mocks of
+// [LowLevelClient] that serve lookups must allow that call, for example with
+// mockery: m.EXPECT().ContainerName().Return("users").Maybe().
+//
+// [otel.SetMeterProvider]: https://pkg.go.dev/go.opentelemetry.io/otel#SetMeterProvider
 package kvs

@@ -11,6 +11,6 @@ type AWSKVSClient[T any] = KVSClient[T]
 //
 // Deprecated: use NewKVSClient instead. This wrapper will be removed in a
 // future major release.
-func NewAWSKVSClient[T any](lowLevelClient LowLevelClient) *KVSClient[T] {
-	return NewKVSClient[T](lowLevelClient)
+func NewAWSKVSClient[T any](lowLevelClient LowLevelClient, opts ...Option) *KVSClient[T] {
+	return NewKVSClient[T](lowLevelClient, opts...)
 }

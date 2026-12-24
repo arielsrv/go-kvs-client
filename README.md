@@ -48,7 +48,7 @@ A **generic**, **observable** Go client for distributed Key-Value Stores. Ships 
 - ☁️ **Pluggable backends**:
   - **AWS DynamoDB** implementation with a fluent builder (TTL, table name, custom endpoint/LocalStack, etc.).
   - **Redis** implementation (standalone, Sentinel and Cluster) backed by `go-redis/v9`, with a fluent builder (TTL, key prefix, TLS, pooling, timeouts, ACL, etc.).
-- 🔭 **OpenTelemetry**: opt-in tracing *and* metrics for Redis (`redisotel`); DynamoDB traces through the AWS SDK v2 `otelaws` middlewares. End-to-end demo with Tempo + Grafana.
+- 🔭 **OpenTelemetry**: backend-agnostic hit/miss/error counter (`kvs.client.lookups`); opt-in tracing *and* metrics for Redis (`redisotel`); DynamoDB traces through the AWS SDK v2 `otelaws` middlewares. End-to-end demo with Tempo + Grafana.
 - 🧪 **Hermetic test doubles**: in-memory fakes for both backends (`FakeBuild()` for Redis, `NewAWSFakeClient()` for DynamoDB) — unit tests need no Docker, no LocalStack and no network.
 - 🐳 **Integration tests** against real engines via [testcontainers](https://testcontainers.com/) (LocalStack + Redis), behind the `integration` build tag.
 - 🎭 **Mocks included** under `resources/mocks/` (generated with `mockery`) for easy unit testing.
@@ -328,16 +328,45 @@ you still need to wire up a tracer/meter provider somewhere in your `main`.
 
 ### Metrics
 
-The library does **not** register Prometheus collectors of its own. The metrics
-available today are the OpenTelemetry ones emitted by `redisotel` when the Redis
-backend is built with `WithMetrics()` — command-latency histograms, connection
-pool stats and error counts. Export them to Prometheus the usual way, through the
-OTLP endpoint of your collector.
+Metrics come from two layers, both OpenTelemetry:
+
+**Cache hits and misses (`kvs`).** `KVSClient` counts every key lookup in
+`kvs.client.lookups`, for any backend:
+
+| Attribute | Values |
+|---|---|
+| `kvs.container` | DynamoDB table or Redis key prefix (`ContainerName()`) |
+| `kvs.operation` | `get`, `bulk_get` |
+| `kvs.result` | `hit`, `miss` (key does not exist), `error` (lookup failed or value could not be decoded) |
+
+Each key counts once: a bulk read of three keys that finds two records two hits
+and one miss. Saves are not counted. Driver instrumentation cannot give you
+this: Redis reports a missing key as a successful `GET`, and DynamoDB a
+`GetItem` without an item as a successful request.
+
+The counter uses the global `MeterProvider` (a no-op until your `main` sets one
+with `otel.SetMeterProvider`), or the one passed with `kvs.WithMeterProvider`:
+
+```go
+client := kvs.NewKVSClient[UserDTO](lowLevelClient, kvs.WithMeterProvider(meterProvider))
+```
+
+Exported to Prometheus through the collector, it becomes
+`kvs_client_lookups_total`. Hit ratio per container:
+
+```promql
+sum by (kvs_container) (rate(kvs_client_lookups_total{kvs_result="hit"}[5m]))
+/
+sum by (kvs_container) (rate(kvs_client_lookups_total{kvs_result=~"hit|miss"}[5m]))
+```
+
+**Transport (backends).** Latency, errors and connection pool metrics come from
+each backend's official instrumentation: `redisotel` when the Redis backend is
+built with `WithMetrics()`, and the AWS SDK `otelaws` middlewares for DynamoDB.
 
 The dashboards under [`resources/grafana/`](resources/grafana) come from an
 internal deployment and query `__kvs_*` series that this library does not emit;
-treat them as a starting point to adapt, not as drop-in imports. First-class
-Prometheus instrumentation is on the [roadmap](#roadmap).
+treat them as a starting point to adapt, not as drop-in imports.
 
 ## Local development
 
@@ -404,7 +433,7 @@ task test:integration:redis
 - [x] OpenTelemetry tracing & metrics for the Redis backend (`redisotel`)
 - [x] Backend-agnostic naming (`kvs.KVSClient[T]`; `kvs.AWSKVSClient[T]` kept as a deprecated alias)
 - [x] `v1.0.0` API stabilization
-- [ ] First-class Prometheus metrics (operation counters, latency histograms, hit/miss/error stats)
+- [x] Backend-agnostic hit/miss/error metrics (`kvs.client.lookups`, OpenTelemetry)
 - [ ] Optional in-memory read-through cache in front of the backends (Ristretto)
 - [ ] Additional providers: AWS ElastiCache / MemoryDB Auth helpers
 - [ ] GCP and Azure KVS backends
