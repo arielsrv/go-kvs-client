@@ -6,6 +6,10 @@ env:
     CGO_ENABLED: '{{if eq OS "linux"}}1{{else}}0{{end}}'
     DOCKER_IMAGE: 'go-kvs-client:latest'
 
+vars:
+    # Dev tools live in their own module (tools/go.mod) so they don't leak into the library's dependency graph.
+    GO_TOOL: 'GOWORK=off go tool -modfile={{.ROOT_DIR}}/tools/go.mod'
+
 tasks:
     docker:compose:
         vars:
@@ -62,23 +66,22 @@ tasks:
             - 'awslocal dynamodb describe-time-to-live --table-name {{.TABLE_NAME}} --region {{.REGION}}'
             - 'curl -X DELETE localhost:4566/_aws/dynamodb/expired'
     lint-tools:
+        dir: '{{.DIR}}'
         cmds:
-            - go tool golangci-lint run --fix
-            - go tool gofumpt -w -l .
-            - go tool betteralign -test_files -generated_files -apply ./...
+            - '{{.GO_TOOL}} golangci-lint run --fix'
+            - '{{.GO_TOOL}} gofumpt -w -l .'
+            - '{{.GO_TOOL}} betteralign -test_files -generated_files -apply ./...'
 
     lint:
         cmds:
-            - cd examples
             -   task: lint-tools
-            - cd ..
-            -   task: lint-tools
+                vars: { DIR: . }
     test:race:
         cmds:
             - go test -race -count 5 ./... -v
     test:mock:
         cmds:
-            - go tool mockery --config .mockery.yaml
+            - '{{.GO_TOOL}} mockery --config .mockery.yaml'
     test:integration:
         desc: Run integration tests using testcontainers (requires Docker)
         cmds:
@@ -106,7 +109,8 @@ tasks:
         cmds:
             - go mod tidy
             - (cd examples || exit ; go mod tidy)
-            - go tool go-mod-upgrade
+            - '{{.GO_TOOL}} go-mod-upgrade'
+            - (cd tools || exit ; GOWORK=off go get -u tool && GOWORK=off go mod tidy)
     default:
         cmds:
             -   task: download
