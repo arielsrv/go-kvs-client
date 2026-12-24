@@ -278,9 +278,10 @@ func TestKVSClient_Metrics_SavesAreNotCounted(t *testing.T) {
 	require.Empty(t, collectLookups(t, reader))
 }
 
+// A client that only saves never asks for the container name, so strict mocks
+// do not need to expect ContainerName.
 func TestKVSClient_SaveErrors_PropagateAndAreNotCounted(t *testing.T) {
 	lowLevelClient := mocks.NewMockLowLevelClient(t)
-	lowLevelClient.EXPECT().ContainerName().Return("mock")
 	lowLevelClient.EXPECT().SaveWithContext(mock.Anything, "1", mock.Anything).Return(errBackend)
 	lowLevelClient.EXPECT().BulkSaveWithContext(mock.Anything, mock.Anything).Return(errBackend)
 

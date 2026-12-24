@@ -35,7 +35,7 @@ func NewKVSClient[T any](lowLevelClient LowLevelClient, opts ...Option) *KVSClie
 
 	return &KVSClient[T]{
 		lowLevelClient: lowLevelClient,
-		metrics:        newLookupMetrics(options.meterProvider, lowLevelClient.ContainerName()),
+		metrics:        newLookupMetrics(options.meterProvider, lowLevelClient.ContainerName),
 	}
 }
 

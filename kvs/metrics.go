@@ -3,6 +3,7 @@ package kvs
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -59,11 +60,15 @@ func WithMeterProvider(provider metric.MeterProvider) Option {
 // lookupMetrics counts key lookups by operation and result for one container.
 type lookupMetrics struct {
 	counter metric.Int64Counter
+	// containerName is resolved on the first lookup, not at construction, so
+	// a client that only saves never calls it (strict mocks stay unaffected).
+	containerName func() string
 	// attrs holds the precomputed attribute set for each operation and result.
 	attrs map[string]map[string]metric.AddOption
+	once  sync.Once
 }
 
-func newLookupMetrics(provider metric.MeterProvider, container string) *lookupMetrics {
+func newLookupMetrics(provider metric.MeterProvider, containerName func() string) *lookupMetrics {
 	counter, err := provider.Meter(MeterName).Int64Counter(
 		LookupsMetricName,
 		metric.WithDescription("Number of keys looked up, by operation and result (hit, miss or error)."),
@@ -74,6 +79,12 @@ func newLookupMetrics(provider metric.MeterProvider, container string) *lookupMe
 		counter = noop.Int64Counter{}
 	}
 
+	return &lookupMetrics{counter: counter, containerName: containerName}
+}
+
+// initAttrs precomputes the attribute set of every operation and result.
+func (r *lookupMetrics) initAttrs() {
+	container := r.containerName()
 	attrs := make(map[string]map[string]metric.AddOption, 2)
 	for _, operation := range []string{OperationGet, OperationBulkGet} {
 		attrs[operation] = make(map[string]metric.AddOption, 3)
@@ -86,7 +97,7 @@ func newLookupMetrics(provider metric.MeterProvider, container string) *lookupMe
 		}
 	}
 
-	return &lookupMetrics{counter: counter, attrs: attrs}
+	r.attrs = attrs
 }
 
 // record adds n lookups with the given operation and result. It is a no-op
@@ -96,6 +107,7 @@ func (r *lookupMetrics) record(ctx context.Context, operation, result string, n 
 		return
 	}
 
+	r.once.Do(r.initAttrs)
 	r.counter.Add(ctx, int64(n), r.attrs[operation][result])
 }
 
