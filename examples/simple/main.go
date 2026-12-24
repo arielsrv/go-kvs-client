@@ -3,18 +3,24 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/config"
+
 	"github.com/arielsrv/go-kvs-client/examples/trace/model"
 	"github.com/arielsrv/go-kvs-client/kvs"
 	"github.com/arielsrv/go-kvs-client/kvs/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/config"
 )
+
+const lastName = "Doe"
 
 func main() {
 	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		panic(err)
@@ -31,7 +37,12 @@ func main() {
 	// Single item: Save and Get
 	for i := 1; i <= 20; i++ {
 		key := fmt.Sprintf("USER:%d:v1", i)
-		user := &model.UserDTO{ID: i, FirstName: "John", LastName: "Doe", FullName: fmt.Sprintf("%s %s", "John", "Doe")}
+		user := &model.UserDTO{
+			ID:        i,
+			FirstName: "John",
+			LastName:  lastName,
+			FullName:  fmt.Sprintf("%s %s", "John", lastName),
+		}
 		if kvsError := kvsClient.SaveWithContext(ctx, key, user, time.Duration(10)*time.Second); kvsError != nil {
 			continue
 		}
@@ -39,14 +50,14 @@ func main() {
 		if kvsErr != nil {
 			continue
 		}
-		fmt.Printf("Item %s: %+v\n", key, value)
+		logger.InfoContext(ctx, "item", "key", key, "value", value)
 	}
 
 	// Bulk save + get
 	if err = kvsClient.BulkSaveWithContext(ctx, []model.UserDTO{
-		{ID: 101, FirstName: "Jane", LastName: "Doe", FullName: fmt.Sprintf("%s %s", "Jane", "Doe")},
-		{ID: 102, FirstName: "Bob", LastName: "Doe", FullName: fmt.Sprintf("%s %s", "Bob", "Doe")},
-		{ID: 103, FirstName: "Alice", LastName: "Doe", FullName: fmt.Sprintf("%s %s", "Alice", "Doe")},
+		{ID: 101, FirstName: "Jane", LastName: lastName, FullName: fmt.Sprintf("%s %s", "Jane", lastName)},
+		{ID: 102, FirstName: "Bob", LastName: lastName, FullName: fmt.Sprintf("%s %s", "Bob", lastName)},
+		{ID: 103, FirstName: "Alice", LastName: lastName, FullName: fmt.Sprintf("%s %s", "Alice", lastName)},
 	}, func(userDTO model.UserDTO) string {
 		return strconv.Itoa(userDTO.ID)
 	}); err != nil {
@@ -60,6 +71,6 @@ func main() {
 	}
 
 	for item := range slices.Values(items) {
-		fmt.Printf("Item: %+v\n", item)
+		logger.InfoContext(ctx, "bulk item", "value", item)
 	}
 }

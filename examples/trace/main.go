@@ -3,21 +3,25 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"strconv"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/config"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
 
 	"github.com/arielsrv/go-kvs-client/examples/trace/model"
 	"github.com/arielsrv/go-kvs-client/kvs"
 	"github.com/arielsrv/go-kvs-client/kvs/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
 )
 
 func main() {
 	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	cfg, err := config.LoadDefaultConfig(ctx)
-	checkErr(err)
+	checkErr(ctx, logger, err)
 	otelaws.AppendMiddlewares(&cfg.APIOptions)
 
 	kvsClient := kvs.NewKVSClient[model.UserDTO](
@@ -33,15 +37,15 @@ func main() {
 		key := fmt.Sprintf("USER:%d:v1", i)
 		user := &model.UserDTO{ID: i, FirstName: "John Doe"}
 		if kvsError := kvsClient.SaveWithContext(ctx, key, user, time.Second); kvsError != nil {
-			fmt.Println(kvsError)
+			logger.ErrorContext(ctx, "save failed", "key", key, "error", kvsError)
 			continue
 		}
 		value, kvsErr := kvsClient.Get(key)
 		if kvsErr != nil {
-			fmt.Println(kvsErr)
+			logger.ErrorContext(ctx, "get failed", "key", key, "error", kvsErr)
 			continue
 		}
-		fmt.Printf("Item %s: %+v\n", key, value)
+		logger.InfoContext(ctx, "item", "key", key, "value", value)
 	}
 
 	// Bulk save + get
@@ -53,19 +57,19 @@ func main() {
 	err = kvsClient.BulkSaveWithContext(ctx, users, func(userDTO model.UserDTO) string {
 		return strconv.Itoa(userDTO.ID)
 	})
-	checkErr(err)
+	checkErr(ctx, logger, err)
 
 	keys := []string{"101", "102", "103"}
 	items, err := kvsClient.BulkGetWithContext(ctx, keys)
-	checkErr(err)
+	checkErr(ctx, logger, err)
 
 	for i, item := range items {
-		fmt.Printf("Item %d: %+v\n", i+1, item)
+		logger.InfoContext(ctx, "bulk item", "index", i+1, "value", item)
 	}
 }
 
-func checkErr(err error) {
+func checkErr(ctx context.Context, logger *slog.Logger, err error) {
 	if err != nil {
-		fmt.Println(err)
+		logger.ErrorContext(ctx, "operation failed", "error", err)
 	}
 }
