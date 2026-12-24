@@ -387,3 +387,24 @@ func setGlobalMeterProvider(t *testing.T, provider metric.MeterProvider) {
 	otel.SetMeterProvider(provider)
 	t.Cleanup(func() { otel.SetMeterProvider(prev) })
 }
+
+// panickingContainer is a backend whose ContainerName panics.
+type panickingContainer struct{ kvs.LowLevelClient }
+
+func (panickingContainer) ContainerName() string { panic("container name unavailable") }
+
+func TestKVSClient_Metrics_ContainerNamePanicDoesNotBreakLaterLookups(t *testing.T) {
+	reader, provider := newMeterProvider(t)
+	client := kvs.NewKVSClient[model.UserDTO](
+		panickingContainer{redis.NewBuilder().FakeBuild()},
+		kvs.WithMeterProvider(provider),
+	)
+
+	require.PanicsWithValue(t, "container name unavailable", func() { _, _ = client.Get("missing") })
+
+	_, err := client.Get("missing")
+	require.ErrorIs(t, err, kvs.ErrKeyNotFound)
+	require.Equal(t, map[lookup]int64{
+		{"", kvs.OperationGet, kvs.ResultMiss}: 1,
+	}, collectLookups(t, reader), "the lookup that panicked is not counted; later ones are")
+}

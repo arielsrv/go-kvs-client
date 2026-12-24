@@ -74,5 +74,9 @@
 // itself come from its own instrumentation: see the dynamodb and redis
 // packages.
 //
+// The container name is read once, on the first lookup. Strict mocks of
+// [LowLevelClient] that serve lookups must allow that call, for example with
+// mockery: m.EXPECT().ContainerName().Return("users").Maybe().
+//
 // [otel.SetMeterProvider]: https://pkg.go.dev/go.opentelemetry.io/otel#SetMeterProvider
 package kvs

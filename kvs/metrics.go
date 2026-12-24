@@ -82,9 +82,18 @@ func newLookupMetrics(provider metric.MeterProvider, containerName func() string
 	return &lookupMetrics{counter: counter, containerName: containerName}
 }
 
-// initAttrs precomputes the attribute set of every operation and result.
+// initAttrs resolves the container name and precomputes the attribute set of
+// every operation and result. If ContainerName panics, the panic propagates
+// but the attributes are still built, with an empty container name, so later
+// lookups keep working instead of failing on a half-initialized state.
 func (r *lookupMetrics) initAttrs() {
-	container := r.containerName()
+	container := ""
+	defer func() { r.attrs = newAttrs(container) }()
+
+	container = r.containerName()
+}
+
+func newAttrs(container string) map[string]map[string]metric.AddOption {
 	attrs := make(map[string]map[string]metric.AddOption, 2)
 	for _, operation := range []string{OperationGet, OperationBulkGet} {
 		attrs[operation] = make(map[string]metric.AddOption, 3)
@@ -97,7 +106,7 @@ func (r *lookupMetrics) initAttrs() {
 		}
 	}
 
-	r.attrs = attrs
+	return attrs
 }
 
 // record adds n lookups with the given operation and result. It is a no-op
