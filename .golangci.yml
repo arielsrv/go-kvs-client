@@ -473,6 +473,9 @@ linters:
     rules:
       - source: 'TODO'
         linters: [ godot ]
+      # examples/ builds against the local library on purpose.
+      - path: 'examples/go\.mod'
+        linters: [ gomoddirectives ]
       - text: 'should have a package comment'
         linters: [ revive ]
       - text: 'exported \S+ \S+ should have comment( \(or a comment on this block\))? or be unexported'
