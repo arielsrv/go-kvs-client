@@ -182,6 +182,9 @@ func (r *LowLevelClient) BulkGet(keys []string) (*kvs.Items, error) {
 // This method has a limit of 100 keys per request.
 // Returns a collection of items that were found, or an error if retrieval fails.
 // If more than 100 keys are provided, ErrTooManyKeys is returned.
+// Keys that DynamoDB leaves unprocessed are retried with exponential backoff;
+// if some remain after [MaxBatchAttempts] requests, [ErrUnprocessed] is
+// returned.
 func (r *LowLevelClient) BulkGetWithContext(ctx context.Context, keys []string) (*kvs.Items, error) {
 	if len(keys) > 100 {
 		return nil, kvs.ErrTooManyKeys
@@ -196,26 +199,46 @@ func (r *LowLevelClient) BulkGetWithContext(ctx context.Context, keys []string) 
 		}
 	}
 
-	input := &dynamodb.BatchGetItemInput{
-		RequestItems: map[string]types.KeysAndAttributes{
-			aws.ToString(r.getTableName()): {
-				Keys: inputKeys,
-			},
+	requestItems := map[string]types.KeysAndAttributes{
+		aws.ToString(r.getTableName()): {
+			Keys: inputKeys,
 		},
-	}
-
-	batchGetItemOutput, err := r.AWSClient.BatchGetItem(ctx, input)
-	if err != nil {
-		return nil, err
 	}
 
 	items := new(kvs.Items)
 
-	for _, value := range batchGetItemOutput.Responses {
-		var item []Item
-		err = attributevalue.UnmarshalListOfMaps(value, &item)
+	for attempt := 1; ; attempt++ {
+		batchGetItemOutput, err := r.AWSClient.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{
+			RequestItems: requestItems,
+		})
 		if err != nil {
 			return nil, err
+		}
+
+		if err = addResponses(items, batchGetItemOutput.Responses); err != nil {
+			return nil, err
+		}
+
+		requestItems = batchGetItemOutput.UnprocessedKeys
+		unprocessed := countKeys(requestItems)
+		if unprocessed == 0 {
+			return items, nil
+		}
+		if attempt == MaxBatchAttempts {
+			return nil, unprocessedError(unprocessed)
+		}
+		if err = waitBeforeRetry(ctx, attempt); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// addResponses adds the items of a BatchGetItem response to items.
+func addResponses(items *kvs.Items, responses map[string][]map[string]types.AttributeValue) error {
+	for _, value := range responses {
+		var item []Item
+		if err := attributevalue.UnmarshalListOfMaps(value, &item); err != nil {
+			return err
 		}
 
 		for i := range item {
@@ -227,7 +250,7 @@ func (r *LowLevelClient) BulkGetWithContext(ctx context.Context, keys []string) 
 		}
 	}
 
-	return items, nil
+	return nil
 }
 
 // BulkSave stores multiple items.
@@ -241,6 +264,9 @@ func (r *LowLevelClient) BulkSave(items *kvs.Items) error {
 // The context can be used for cancellation and timeouts.
 // Each item is marshalled to JSON and stored in DynamoDB.
 // Items whose value cannot be marshaled to JSON are skipped.
+// Items that DynamoDB leaves unprocessed are retried with exponential backoff;
+// if some remain after [MaxBatchAttempts] requests, [ErrUnprocessed] is
+// returned.
 // Returns an error if the batch write operation fails.
 func (r *LowLevelClient) BulkSaveWithContext(ctx context.Context, kvsItems *kvs.Items) error {
 	items := make([]types.WriteRequest, 0, kvsItems.Len())
@@ -258,18 +284,30 @@ func (r *LowLevelClient) BulkSaveWithContext(ctx context.Context, kvsItems *kvs.
 		})
 	}
 
-	batchInput := &dynamodb.BatchWriteItemInput{
-		RequestItems: map[string][]types.WriteRequest{
-			aws.ToString(r.getTableName()): items,
-		},
+	requestItems := map[string][]types.WriteRequest{
+		aws.ToString(r.getTableName()): items,
 	}
 
-	_, err := r.AWSClient.BatchWriteItem(ctx, batchInput)
-	if err != nil {
-		return err
-	}
+	for attempt := 1; ; attempt++ {
+		batchWriteItemOutput, err := r.AWSClient.BatchWriteItem(ctx, &dynamodb.BatchWriteItemInput{
+			RequestItems: requestItems,
+		})
+		if err != nil {
+			return err
+		}
 
-	return nil
+		requestItems = batchWriteItemOutput.UnprocessedItems
+		unprocessed := countWrites(requestItems)
+		if unprocessed == 0 {
+			return nil
+		}
+		if attempt == MaxBatchAttempts {
+			return unprocessedError(unprocessed)
+		}
+		if err = waitBeforeRetry(ctx, attempt); err != nil {
+			return err
+		}
+	}
 }
 
 // ContainerName implements [kvs.LowLevelClient]. It returns the DynamoDB table
