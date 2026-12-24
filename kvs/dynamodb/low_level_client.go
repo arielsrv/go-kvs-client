@@ -25,12 +25,12 @@ type LowLevelClient struct {
 
 	read      singleflight.Group // Group for deduplicating concurrent reads
 	tableName string             // Name of the DynamoDB table
-	ttl       time.Duration      // Default Time To Live for items in seconds
+	ttl       time.Duration      // Default Time To Live for items
 }
 
 // NewLowLevelClient creates a new LowLevelClient with the provided AWS client and container name.
 // The container name is used as the base for the DynamoDB table name.
-// Optional TTL (Time To Live) in seconds can be provided to set a default TTL for items.
+// An optional TTL sets the default expiration for items that carry none.
 // Returns a pointer to the new LowLevelClient.
 func NewLowLevelClient(awsClient AWSClient, containerName string, ttl ...time.Duration) *LowLevelClient {
 	lowLevelClient := &LowLevelClient{
@@ -240,7 +240,7 @@ func (r *LowLevelClient) BulkSave(items *kvs.Items) error {
 // BulkSaveWithContext stores multiple items using the provided context.
 // The context can be used for cancellation and timeouts.
 // Each item is marshalled to JSON and stored in DynamoDB.
-// If marshalling of an individual item fails, it is skipped and an error is logged.
+// Items whose value cannot be marshaled to JSON are skipped.
 // Returns an error if the batch write operation fails.
 func (r *LowLevelClient) BulkSaveWithContext(ctx context.Context, kvsItems *kvs.Items) error {
 	items := make([]types.WriteRequest, 0, kvsItems.Len())
@@ -272,8 +272,8 @@ func (r *LowLevelClient) BulkSaveWithContext(ctx context.Context, kvsItems *kvs.
 	return nil
 }
 
-// ContainerName returns the name of the container or service that this client interacts with.
-// Used for metrics and logging.
+// ContainerName implements [kvs.LowLevelClient]. It returns the DynamoDB table
+// name, like [LowLevelClient.TableName].
 func (r *LowLevelClient) ContainerName() string {
 	return r.tableName
 }

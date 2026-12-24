@@ -11,9 +11,9 @@ import (
 // Builder is a struct that helps configure and create a LowLevelClient for DynamoDB.
 // It uses the builder pattern with functional options to allow for flexible configuration.
 type Builder struct {
-	containerName string        // Name of the container or service, used for metrics and logging
+	containerName string        // DynamoDB table name
 	rawURL        string        // URL for the DynamoDB endpoint, useful for local development
-	ttl           time.Duration // Default Time To Live for items in seconds
+	ttl           time.Duration // Default Time To Live for items
 }
 
 // BuilderOptions is a function type that configures a Builder.
@@ -42,32 +42,31 @@ func (r *Builder) WithEndpointResolver(rawURL string) *Builder {
 	return r
 }
 
-// WithContainerName sets the container name.
-// The container name is used for metrics and logging.
+// WithContainerName sets the DynamoDB table name, used as is.
 // Returns a pointer to the Builder.
 func (r *Builder) WithContainerName(containerName string) *Builder {
 	r.containerName = containerName
 	return r
 }
 
-// WithTTL sets the default TTL for items.
-// The TTL is specified in seconds.
+// WithTTL sets the default TTL for items that carry none.
+// Zero, the default, means items do not expire.
 // Returns a pointer to the Builder.
 func (r *Builder) WithTTL(ttl time.Duration) *Builder {
 	r.ttl = ttl
 	return r
 }
 
-// WithTTL returns a BuilderOptions that sets the default TTL for items.
-// The TTL is specified in seconds.
+// WithTTL returns a BuilderOptions that sets the default TTL for items that
+// carry none. See [Builder.WithTTL].
 func WithTTL(ttl time.Duration) BuilderOptions {
 	return func(f *Builder) {
 		f.ttl = ttl
 	}
 }
 
-// WithContainerName returns a BuilderOptions that sets the container name.
-// The container name is used for metrics and logging.
+// WithContainerName returns a BuilderOptions that sets the DynamoDB table
+// name, used as is.
 func WithContainerName(containerName string) BuilderOptions {
 	return func(f *Builder) {
 		f.containerName = containerName
@@ -97,9 +96,8 @@ func (r *Builder) Build(awsConfig aws.Config) *LowLevelClient {
 	)
 }
 
-// FakeBuild creates a new LowLevelClient using the configured options and the provided AWS config.
-// It sets up the DynamoDB client with the specified endpoint resolver and other options.
-// Returns a pointer to the new LowLevelClient.
+// FakeBuild creates a LowLevelClient backed by an in-memory [AWSFakeClient]
+// instead of DynamoDB, for tests. The endpoint resolver is ignored.
 func (r *Builder) FakeBuild() *LowLevelClient {
 	return NewLowLevelClient(
 		NewAWSFakeClient(),

@@ -5,23 +5,21 @@ import (
 	"time"
 )
 
-// KVSClient is the backend-agnostic, generic implementation of the Client
-// interface. It delegates to any kvs.LowLevelClient (DynamoDB, Redis, …)
-// and adds:
+// KVSClient is the backend-agnostic, generic implementation of [Client].
+// It delegates storage to any [LowLevelClient] (DynamoDB, Redis, …) and adds:
 //
-//   - type-safe (un)marshalling through generics,
+//   - type-safe JSON (un)marshaling of values of type T,
 //   - context-aware variants of every method,
-//   - per-item TTL with sensible defaults,
-//   - cross-cutting metrics/tracing via LowLevelClientProxy.
+//   - per-item TTLs on top of the backend's default.
 //
-// The struct is parameterised over the value type T stored in the KVS.
+// Tracing and metrics come from the backend: see the dynamodb and redis
+// packages.
 type KVSClient[T any] struct {
 	lowLevelClient LowLevelClientProxy
 }
 
 // NewKVSClient creates a new KVSClient backed by the provided LowLevelClient.
-// The low-level client is wrapped in a LowLevelClientProxy so that metrics and
-// other cross-cutting concerns are applied uniformly across backends.
+// Calls go through a [LowLevelClientProxy] wrapping lowLevelClient.
 func NewKVSClient[T any](lowLevelClient LowLevelClient) *KVSClient[T] {
 	return &KVSClient[T]{
 		lowLevelClient: NewLowLevelClientProxy(lowLevelClient),
@@ -80,7 +78,8 @@ func (r KVSClient[T]) GetWithContext(ctx context.Context, key string) (*T, error
 // BulkGetWithContext retrieves multiple items by their keys using the provided context.
 // The context can be used for cancellation and timeouts.
 // Returns a slice of items that were found, or an error if retrieval fails.
-// If unmarshalling of an individual item fails, it is skipped and an error is logged.
+// Keys that are not found, and items that cannot be unmarshaled into T, are
+// skipped.
 func (r KVSClient[T]) BulkGetWithContext(ctx context.Context, keys []string) ([]T, error) {
 	result := make([]T, 0)
 

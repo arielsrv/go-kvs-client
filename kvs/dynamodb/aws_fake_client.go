@@ -150,7 +150,6 @@ func (r AWSFakeClient) BatchGetItem(
 
 // getContainerName returns the name of the container or service that this client interacts with.
 // For the fake client, this is always "__kvs-test".
-// Used for metrics and logging.
 func (r AWSFakeClient) getContainerName() string {
 	return "__kvs-test"
 }

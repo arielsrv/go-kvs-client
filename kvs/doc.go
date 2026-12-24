@@ -1,35 +1,53 @@
-// Package kvs provides a generic key-value store client interface and implementation.
+// Package kvs provides a generic, type-safe key-value store client with
+// pluggable storage backends.
 //
-// The kvs package offers a flexible and type-safe way to interact with key-value stores
-// through a generic interface. It supports various operations such as Get, Save, BulkGet,
-// and BulkSave with optional context and TTL (Time To Live) settings.
+// [KVSClient] implements [Client] for any value type T. It marshals values to
+// JSON and delegates storage to a [LowLevelClient], so the same code works
+// against any backend:
 //
-// Key Features:
-//   - Generic interface that works with any data type
-//   - Support for individual and bulk operations
-//   - Context support for cancellation and timeouts
-//   - Optional TTL for automatic expiration of items
-//   - AWS DynamoDB implementation
+//   - [github.com/arielsrv/go-kvs-client/kvs/dynamodb] stores items in an AWS
+//     DynamoDB table.
+//   - [github.com/arielsrv/go-kvs-client/kvs/redis] stores items in Redis
+//     (standalone, Sentinel or Cluster).
 //
-// Basic Usage:
+// Both backends write the same JSON wire format, accept at most 100 keys per
+// bulk read ([ErrTooManyKeys]) and de-duplicate concurrent reads of the same
+// key.
 //
-//	// Create a new KVS client for a specific type
-//	client := kvs.NewKVSClient[MyType](options...)
+// # Usage
 //
-//	// Get an item
-//	item, err := client.Get("myKey")
+// Build a backend and pass it to [NewKVSClient]:
 //
-//	// Save an item
-//	err := client.Save("myKey", &myItem)
+//	lowLevelClient := redis.NewBuilder(
+//		redis.WithAddresses("localhost:6379"),
+//		redis.WithKeyPrefix("__kvs:users"),
+//		redis.WithTTL(24*time.Hour),
+//	).Build()
+//	defer lowLevelClient.Close()
 //
-//	// Get multiple items
-//	items, err := client.BulkGet([]string{"key1", "key2"})
+//	client := kvs.NewKVSClient[User](lowLevelClient)
 //
-//	// Save multiple items
-//	err := client.BulkSave(items, func(item MyType) string {
-//	    return item.ID // Extract key from item
-//	})
+//	err := client.SaveWithContext(ctx, "user:42", &User{Name: "Jane"}, time.Hour)
+//	user, err := client.GetWithContext(ctx, "user:42")
 //
-// The package also provides context-aware methods for all operations,
-// allowing for proper timeout and cancellation handling.
+// Every method has a variant without a context, which uses
+// [context.Background].
+//
+// # Expiration
+//
+// Save and BulkSave accept an optional TTL as a [time.Duration] relative to
+// now. When it is omitted, the backend's default TTL applies, if one was
+// configured. A zero default means items do not expire.
+//
+// # Errors
+//
+// Failures are reported with the sentinel errors of type [KeyValueError], such
+// as [ErrKeyNotFound]. Compare them with [errors.Is]:
+//
+//	user, err := client.Get("user:42")
+//	if errors.Is(err, kvs.ErrKeyNotFound) {
+//		// cache miss
+//	}
+//
+// Bulk reads skip keys that are not found instead of failing.
 package kvs

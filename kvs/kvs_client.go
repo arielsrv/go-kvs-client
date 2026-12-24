@@ -22,13 +22,13 @@ type Client[T any] interface {
 	BulkGet(key []string) ([]T, error)
 
 	// Save stores an item with the specified key.
-	// Optional TTL (Time To Live) in seconds can be provided to automatically expire the item.
+	// An optional TTL expires the item; without it the backend's default TTL applies.
 	// Returns an error if the save operation fails.
 	Save(key string, item *T, ttl ...time.Duration) error
 
 	// BulkSave stores multiple items.
 	// The keyMapper function is used to extract the key from each item.
-	// Optional TTL (Time To Live) in seconds can be provided to automatically expire the items.
+	// An optional TTL expires the items; without it the backend's default TTL applies.
 	// Returns an error if the save operation fails.
 	BulkSave(items []T, keyMapper KeyMapperFunc[T], ttl ...time.Duration) error
 

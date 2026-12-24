@@ -32,13 +32,14 @@ type LowLevelClient interface {
 	// BulkSaveWithContext stores multiple items using the provided context.
 	BulkSaveWithContext(ctx context.Context, items *Items) error
 
-	// ContainerName returns the name of the container or service that this client interacts with.
-	// Used for metrics and logging.
+	// ContainerName returns the name of the table, key prefix or other container
+	// this client reads from and writes to.
 	ContainerName() string
 }
 
-// LowLevelClientProxy is a wrapper around a LowLevelClient that adds metrics collection.
-// It implements the same interface as the wrapped client, but adds metrics for each operation.
+// LowLevelClientProxy wraps a [LowLevelClient] and forwards every call to it.
+// [KVSClient] routes all calls through it, which makes it the single place to
+// add behavior shared by every backend. It currently adds none.
 type LowLevelClientProxy struct {
 	lowLevelClient LowLevelClient
 }
@@ -81,7 +82,6 @@ func (r LowLevelClientProxy) BulkSave(items *Items) error {
 
 // GetWithContext retrieves an item by its key using the provided context.
 // The context can be used for cancellation and timeouts.
-// This method collects metrics about the operation, including execution time and success/failure.
 // Returns the item if found, or an error if not found or if retrieval fails.
 func (r LowLevelClientProxy) GetWithContext(ctx context.Context, key string) (*Item, error) {
 	value, err := r.lowLevelClient.GetWithContext(ctx, key)
@@ -94,7 +94,6 @@ func (r LowLevelClientProxy) GetWithContext(ctx context.Context, key string) (*I
 
 // SaveWithContext stores an item with the specified key using the provided context.
 // The context can be used for cancellation and timeouts.
-// This method collects metrics about the operation, including execution time.
 // Returns an error if the save operation fails.
 func (r LowLevelClientProxy) SaveWithContext(ctx context.Context, key string, item *Item) error {
 	err := r.lowLevelClient.SaveWithContext(ctx, key, item)
@@ -107,7 +106,6 @@ func (r LowLevelClientProxy) SaveWithContext(ctx context.Context, key string, it
 
 // BulkGetWithContext retrieves multiple items by their keys using the provided context.
 // The context can be used for cancellation and timeouts.
-// This method collects metrics about the operation, including execution time.
 // Returns a collection of items that were found, or an error if retrieval fails.
 func (r LowLevelClientProxy) BulkGetWithContext(ctx context.Context, key []string) (*Items, error) {
 	values, err := r.lowLevelClient.BulkGetWithContext(ctx, key)
@@ -120,7 +118,6 @@ func (r LowLevelClientProxy) BulkGetWithContext(ctx context.Context, key []strin
 
 // BulkSaveWithContext stores multiple items using the provided context.
 // The context can be used for cancellation and timeouts.
-// This method collects metrics about the operation, including execution time.
 // Returns an error if the save operation fails.
 func (r LowLevelClientProxy) BulkSaveWithContext(ctx context.Context, items *Items) error {
 	err := r.lowLevelClient.BulkSaveWithContext(ctx, items)
@@ -133,7 +130,6 @@ func (r LowLevelClientProxy) BulkSaveWithContext(ctx context.Context, items *Ite
 
 // ContainerName returns the name of the container or service that this client interacts with.
 // It delegates to the wrapped client's ContainerName method.
-// Used for metrics and logging.
 func (r LowLevelClientProxy) ContainerName() string {
 	return r.lowLevelClient.ContainerName()
 }
