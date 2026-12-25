@@ -57,6 +57,7 @@ func setupOpenTelemetry(ctx context.Context, endpoint string) (func(context.Cont
 	tracerProvider := sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(traceExporter))
 	meterProvider := sdkmetric.NewMeterProvider(
 		sdkmetric.WithResource(res),
+		sdkmetric.WithView(redisUseTimeView),
 		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter, sdkmetric.WithInterval(metricInterval))),
 	)
 	loggerProvider := sdklog.NewLoggerProvider(
@@ -79,3 +80,14 @@ func setupOpenTelemetry(ctx context.Context, endpoint string) (func(context.Cont
 		)
 	}, nil
 }
+
+// redisUseTimeView gives redisotel's connection use time histogram buckets
+// fine enough for a local Redis. With the SDK's default buckets (0, 5, 10, 25,
+// ... ms) nearly every sample lands in the first one, and its quantiles are
+// interpolated values that never change.
+var redisUseTimeView = sdkmetric.NewView(
+	sdkmetric.Instrument{Name: "db.client.connections.use_time"},
+	sdkmetric.Stream{Aggregation: sdkmetric.AggregationExplicitBucketHistogram{
+		Boundaries: []float64{0.05, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 10, 25, 50, 100},
+	}},
+)

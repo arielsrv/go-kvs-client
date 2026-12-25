@@ -11,9 +11,9 @@ services:
   lgtm:
     image: grafana/otel-lgtm:0.44.0
     ports:
-      - "3000:3000"
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
@@ -30,7 +30,7 @@ services:
   redis:
     image: redis:8-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -40,7 +40,7 @@ services:
   localstack:
     image: localstack/localstack:4
     ports:
-      - "4566:4566"
+      - "127.0.0.1:4566:4566"
     environment:
       SERVICES: dynamodb
       LOCALSTACK_DYNAMODB_REMOVE_EXPIRED_ITEMS: "1"

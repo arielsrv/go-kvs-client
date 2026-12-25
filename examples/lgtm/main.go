@@ -62,6 +62,26 @@ type settings struct {
 	corruptPerMil int
 }
 
+// validate rejects flag values the workload cannot run with.
+func (s settings) validate() error {
+	switch {
+	case s.duration < 0:
+		return errors.New("-duration must not be negative")
+	case s.interval <= 0:
+		return errors.New("-interval must be positive")
+	case s.cacheTTL < 0:
+		return errors.New("-ttl must not be negative")
+	case s.keySpace <= 0:
+		return errors.New("-keys must be positive")
+	case s.bulkEvery < 0:
+		return errors.New("-bulk-every must not be negative (0 disables bulk reads)")
+	case s.corruptPerMil < 0 || s.corruptPerMil > 1000:
+		return errors.New("-corrupt must be between 0 and 1000")
+	}
+
+	return nil
+}
+
 func main() {
 	os.Exit(runMain())
 }
@@ -80,6 +100,12 @@ func runMain() int {
 	flag.IntVar(&s.bulkEvery, "bulk-every", 10, "send a bulk read every N requests")
 	flag.IntVar(&s.corruptPerMil, "corrupt", 10, "requests per thousand that read an undecodable value")
 	flag.Parse()
+
+	if err := s.validate(); err != nil {
+		fmt.Fprintln(flag.CommandLine.Output(), err)
+		flag.Usage()
+		return 2
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
