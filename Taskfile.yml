@@ -16,6 +16,19 @@ tasks:
             CONFIG_FOLDER: resources/setup/docker
         cmds:
             - (cd "{{.CONFIG_FOLDER}}" ||exit ; docker-compose down ; docker-compose up --build)
+    demo:
+        desc: Start the LGTM stack (Grafana, Tempo, Loki, Prometheus), Redis and LocalStack, then run the demo workload. Open http://localhost:3000/d/kvs-demo
+        cmds:
+            -   task: demo:up
+            - (cd examples || exit ; go run ./lgtm {{.CLI_ARGS}})
+    demo:up:
+        desc: Start the demo stack (examples/lgtm/docker-compose.yml) and wait until it is healthy
+        cmds:
+            - docker compose -f examples/lgtm/docker-compose.yml up -d --wait
+    demo:down:
+        desc: Stop the demo stack and delete its data
+        cmds:
+            - docker compose -f examples/lgtm/docker-compose.yml down -v
     awslocal:update:
         silent: true
         cmds:

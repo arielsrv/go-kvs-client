@@ -48,11 +48,11 @@ A **generic**, **observable** Go client for distributed Key-Value Stores. Ships 
 - ☁️ **Pluggable backends**:
   - **AWS DynamoDB** implementation with a fluent builder (TTL, table name, custom endpoint/LocalStack, etc.).
   - **Redis** implementation (standalone, Sentinel and Cluster) backed by `go-redis/v9`, with a fluent builder (TTL, key prefix, TLS, pooling, timeouts, ACL, etc.).
-- 🔭 **OpenTelemetry**: backend-agnostic hit/miss/error counter (`kvs.client.lookups`); opt-in tracing *and* metrics for Redis (`redisotel`); DynamoDB traces through the AWS SDK v2 `otelaws` middlewares. End-to-end demo with Tempo + Grafana.
+- 🔭 **OpenTelemetry**: backend-agnostic hit/miss/error counter (`kvs.client.lookups`); opt-in tracing *and* metrics for Redis (`redisotel`); DynamoDB traces through the AWS SDK v2 `otelaws` middlewares. One-command end-to-end demo on Grafana LGTM (`task demo`).
 - 🧪 **Hermetic test doubles**: in-memory fakes for both backends (`FakeBuild()` for Redis, `NewAWSFakeClient()` for DynamoDB) — unit tests need no Docker, no LocalStack and no network.
 - 🐳 **Integration tests** against real engines via [testcontainers](https://testcontainers.com/) (LocalStack + Redis), behind the `integration` build tag.
 - 🎭 **Mocks included** under `resources/mocks/` (generated with `mockery`) for easy unit testing.
-- 📦 **Runnable examples**: `examples/simple`, `examples/trace` and `examples/redis`.
+- 📦 **Runnable examples**: `examples/simple`, `examples/trace`, `examples/redis` and the observability demo `examples/lgtm`.
 
 ## Requirements
 
@@ -288,6 +288,31 @@ inject any implementation of [`redis.Client`](kvs/redis/client.go) via
 
 ## Observability
 
+### Demo: Grafana LGTM
+
+[`examples/lgtm`](examples/lgtm) runs a cache-aside workload against Redis and
+DynamoDB (LocalStack) and sends its traces, metrics and logs over OTLP to
+[`grafana/otel-lgtm`](https://github.com/grafana/docker-otel-lgtm)
+(Prometheus, Tempo, Loki and Grafana in one container), with a dashboard
+provisioned:
+
+```shell
+task demo   # then open http://localhost:3000/d/kvs-demo
+```
+
+![Grafana dashboard: hit ratio, lookups and errors per backend](docs/img/lgtm-dashboard.png)
+
+Every request is a trace that contains the backend's spans. A DynamoDB miss
+reads the item, then caches it:
+
+![Tempo trace of a DynamoDB cache miss](docs/img/lgtm-trace.png)
+
+![Walkthrough: dashboard, then a trace](docs/img/lgtm-demo.gif)
+
+Logs carry the trace ID of their request, so you can go from a Loki line to its
+trace. See [`examples/lgtm/README.md`](examples/lgtm/README.md) for what each
+panel shows and the workload's flags.
+
 ### OpenTelemetry tracing
 
 **DynamoDB.** Instrumentation rides on the AWS SDK v2 config you inject, so you
@@ -305,8 +330,8 @@ client := kvs.NewKVSClient[UserDTO](
 )
 ```
 
-A complete end-to-end example (OTLP exporter → Tempo → Grafana) lives in
-[`examples/trace`](examples/trace).
+[`examples/trace`](examples/trace) shows this wiring; [`examples/lgtm`](examples/lgtm)
+runs it end to end, with OTLP exporters and Grafana.
 
 **Redis.** Instrumentation is built into the builder and enabled with a single
 option:
@@ -315,7 +340,7 @@ option:
 llClient := kvsredis.NewBuilder(
     kvsredis.WithAddresses("localhost:6379"),
     kvsredis.WithTracing(),  // spans per Redis command
-    kvsredis.WithMetrics(),  // command-latency histograms, pool stats, etc.
+    kvsredis.WithMetrics(),  // connection pool metrics (use time, waits, timeouts)
 ).Build()
 ```
 
@@ -323,8 +348,6 @@ Both options accept the underlying `redisotel.TracingOption` /
 `redisotel.MetricsOption` values directly, so you can supply a custom
 tracer/meter provider or filter attributes. As with the DynamoDB integration
 you still need to wire up a tracer/meter provider somewhere in your `main`.
-
-![Tracing screenshot](img.png)
 
 ### Metrics
 
@@ -364,8 +387,9 @@ sum by (kvs_container) (rate(kvs_client_lookups_total{kvs_result=~"hit|miss"}[5m
 each backend's official instrumentation: `redisotel` when the Redis backend is
 built with `WithMetrics()`, and the AWS SDK `otelaws` middlewares for DynamoDB.
 
-The dashboards under [`resources/grafana/`](resources/grafana) come from an
-internal deployment and query `__kvs_*` series that this library does not emit;
+The demo's dashboard, [`examples/lgtm/grafana/kvs-dashboard.json`](examples/lgtm/grafana/kvs-dashboard.json),
+works with these metrics; it expects data sources with the UIDs `prometheus`, `tempo` and `loki`. The dashboards under
+[`resources/grafana/`](resources/grafana) come from an internal deployment and query `__kvs_*` series that this library does not emit;
 treat them as a starting point to adapt, not as drop-in imports.
 
 ## Local development
@@ -377,6 +401,8 @@ task download         # sync workspace + tidy modules
 task test             # generate mocks + run tests (incl. -race)
 task test:integration # testcontainers suite (requires Docker)
 task lint             # golangci-lint + gofumpt + betteralign
+task demo             # observability demo on Grafana LGTM (http://localhost:3000/d/kvs-demo)
+task demo:down        # stop the demo and delete its data
 task docker:compose   # bring up Prometheus + Grafana + Tempo + Redis
 task awslocal:start   # start LocalStack
 task tf:init && task tf:apply  # provision DynamoDB tables

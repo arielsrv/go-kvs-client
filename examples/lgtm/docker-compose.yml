@@ -1,0 +1,51 @@
+# Local observability stack for the kvs demo (examples/lgtm):
+#   - grafana/otel-lgtm: OpenTelemetry Collector, Prometheus, Tempo, Loki and
+#     Grafana in one container. OTLP on 4317 (gRPC) and 4318 (HTTP), Grafana on
+#     3000 with the kvs dashboard provisioned.
+#   - Redis and LocalStack (DynamoDB) as the two kvs backends.
+#
+# Start everything with `task demo` from the repository root.
+name: kvs-demo
+
+services:
+  lgtm:
+    image: grafana/otel-lgtm:0.44.0
+    ports:
+      - "3000:3000"
+      - "4317:4317"
+      - "4318:4318"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/kvs.yaml:ro
+      - ./grafana/kvs-dashboard.json:/otel-lgtm/kvs-dashboard.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health && test -f /tmp/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  localstack:
+    image: localstack/localstack:4
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: dynamodb
+      LOCALSTACK_DYNAMODB_REMOVE_EXPIRED_ITEMS: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health | grep -q '\"dynamodb\": \"\\(available\\|running\\)\"'"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
