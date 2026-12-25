@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -157,11 +158,7 @@ func (r *LowLevelClient) SaveWithContext(ctx context.Context, key string, item *
 		return kvs.ErrNilItem
 	}
 
-	if r.ttl > 0 && item.TTL == 0 {
-		withTTL := *item
-		withTTL.TTL = time.Now().Add(r.ttl).Unix()
-		item = &withTTL
-	}
+	item = r.withDefaultTTL(item)
 
 	bytes, err := json.Marshal(item.Value)
 	if err != nil {
@@ -192,6 +189,8 @@ func (r *LowLevelClient) BulkGet(keys []string) (*kvs.Items, error) {
 // Returns a collection of items that were found, or an error if retrieval fails.
 // If more than 100 keys are provided, ErrTooManyKeys is returned.
 // Items whose TTL has passed are skipped, like missing keys.
+// The items come back in the order of keys, once per occurrence of a key: a
+// key may be repeated, as with Redis.
 // Keys that DynamoDB leaves unprocessed are retried with exponential backoff;
 // if some remain after [MaxBatchAttempts] requests, [ErrUnprocessed] is
 // returned.
@@ -199,14 +198,21 @@ func (r *LowLevelClient) BulkGetWithContext(ctx context.Context, keys []string) 
 	if len(keys) > 100 {
 		return nil, kvs.ErrTooManyKeys
 	}
+	if len(keys) == 0 {
+		return new(kvs.Items), nil
+	}
 
-	inputKeys := make([]map[string]types.AttributeValue, len(keys))
-	for i := range keys {
-		inputKeys[i] = map[string]types.AttributeValue{
-			KeyName: &types.AttributeValueMemberS{
-				Value: keys[i],
-			},
+	// BatchGetItem rejects a request that repeats a key.
+	seen := make(map[string]struct{}, len(keys))
+	inputKeys := make([]map[string]types.AttributeValue, 0, len(keys))
+	for _, key := range keys {
+		if _, ok := seen[key]; ok {
+			continue
 		}
+		seen[key] = struct{}{}
+		inputKeys = append(inputKeys, map[string]types.AttributeValue{
+			KeyName: &types.AttributeValueMemberS{Value: key},
+		})
 	}
 
 	requestItems := map[string]types.KeysAndAttributes{
@@ -215,7 +221,7 @@ func (r *LowLevelClient) BulkGetWithContext(ctx context.Context, keys []string) 
 		},
 	}
 
-	items := new(kvs.Items)
+	found := new(kvs.Items)
 
 	for attempt := 1; ; attempt++ {
 		batchGetItemOutput, err := r.AWSClient.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{
@@ -225,14 +231,14 @@ func (r *LowLevelClient) BulkGetWithContext(ctx context.Context, keys []string) 
 			return nil, err
 		}
 
-		if err = addResponses(items, batchGetItemOutput.Responses); err != nil {
+		if err = addResponses(found, batchGetItemOutput.Responses); err != nil {
 			return nil, err
 		}
 
 		requestItems = batchGetItemOutput.UnprocessedKeys
 		unprocessed := countKeys(requestItems)
 		if unprocessed == 0 {
-			return items, nil
+			return inRequestOrder(keys, found), nil
 		}
 		if attempt == MaxBatchAttempts {
 			return nil, unprocessedError(unprocessed)
@@ -278,28 +284,57 @@ func (r *LowLevelClient) BulkSave(items *kvs.Items) error {
 // The context can be used for cancellation and timeouts.
 // Each item is marshalled to JSON and stored in DynamoDB.
 // Items whose value cannot be marshaled to JSON are skipped.
+// Items with no TTL get the client's default TTL, as with Save.
+// When several items share a key, the last one is stored.
+// Any number of items is accepted: they are sent in requests of up to 25, the
+// most DynamoDB accepts, and a failed request stops the save, so the items of
+// earlier requests stay stored.
 // Items that DynamoDB leaves unprocessed are retried with exponential backoff;
 // if some remain after [MaxBatchAttempts] requests, [ErrUnprocessed] is
 // returned.
 // Returns an error if the batch write operation fails.
 func (r *LowLevelClient) BulkSaveWithContext(ctx context.Context, kvsItems *kvs.Items) error {
-	items := make([]types.WriteRequest, 0, kvsItems.Len())
+	if kvsItems == nil || kvsItems.Len() == 0 {
+		return nil
+	}
 
+	// BatchWriteItem rejects a request that repeats a key: the last item for a
+	// key wins, as when saving them one by one.
+	writes := make([]types.WriteRequest, 0, kvsItems.Len())
+	position := make(map[string]int, kvsItems.Len())
 	for item := range kvsItems.All() {
 		bytes, err := json.Marshal(item.Value)
 		if err != nil {
 			continue
 		}
 
-		items = append(items, types.WriteRequest{
+		write := types.WriteRequest{
 			PutRequest: &types.PutRequest{
-				Item: r.newItem(item, bytes),
+				Item: r.newItem(r.withDefaultTTL(item), bytes),
 			},
-		})
+		}
+		if i, ok := position[item.Key]; ok {
+			writes[i] = write
+			continue
+		}
+		position[item.Key] = len(writes)
+		writes = append(writes, write)
 	}
 
+	for chunk := range slices.Chunk(writes, maxBatchWriteItems) {
+		if err := r.batchWrite(ctx, chunk); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// batchWrite sends one BatchWriteItem request of at most [maxBatchWriteItems]
+// writes and retries the items DynamoDB leaves unprocessed.
+func (r *LowLevelClient) batchWrite(ctx context.Context, writes []types.WriteRequest) error {
 	requestItems := map[string][]types.WriteRequest{
-		aws.ToString(r.getTableName()): items,
+		aws.ToString(r.getTableName()): writes,
 	}
 
 	for attempt := 1; ; attempt++ {
@@ -341,4 +376,17 @@ func (r *LowLevelClient) newItem(item *kvs.Item, bytes []byte) map[string]types.
 		attributes[TTLName] = &types.AttributeValueMemberN{Value: strconv.FormatInt(item.TTL, 10)}
 	}
 	return attributes
+}
+
+// withDefaultTTL returns item with the client's default TTL when it has none,
+// as a copy: the caller's item is not modified.
+func (r *LowLevelClient) withDefaultTTL(item *kvs.Item) *kvs.Item {
+	if r.ttl <= 0 || item.TTL != 0 {
+		return item
+	}
+
+	withTTL := *item
+	withTTL.TTL = time.Now().Add(r.ttl).Unix()
+
+	return &withTTL
 }
