@@ -111,7 +111,9 @@ func (r *LowLevelClient) Save(key string, item *kvs.Item) error {
 // The value is marshalled to JSON; the resulting string is what gets stored
 // in Redis. TTL semantics:
 //   - if item.TTL > 0 it is interpreted as a Unix timestamp and converted to
-//     the remaining duration; if it has already elapsed, the call is a no-op.
+//     the time left until the end of that second (the item stays live through
+//     its expiration second, as with DynamoDB); if that has already elapsed,
+//     the call is a no-op.
 //   - otherwise, the builder default (r.ttl) is used (zero means "no expiration").
 func (r *LowLevelClient) SaveWithContext(ctx context.Context, key string, item *kvs.Item) error {
 	if strings.TrimSpace(key) == "" {
@@ -232,11 +234,20 @@ func (r *LowLevelClient) fullKey(key string) string {
 // its TTL is already in the past.
 func (r *LowLevelClient) resolveTTL(itemTTL int64) (time.Duration, bool) {
 	if itemTTL > 0 {
-		remaining := time.Until(time.Unix(itemTTL, 0))
+		remaining := remainingTTL(itemTTL, time.Now())
 		if remaining <= 0 {
 			return 0, true
 		}
 		return remaining, false
 	}
 	return r.ttl, false
+}
+
+// remainingTTL returns how long an item whose TTL attribute is ttl (a Unix
+// timestamp, in seconds) has left at now. Writes truncate the expiration to
+// whole seconds, so the item stays live through its expiration second, as in
+// the DynamoDB backend: it expires at most one second late, never early, and
+// a TTL under a second does not expire as it is saved.
+func remainingTTL(ttl int64, now time.Time) time.Duration {
+	return time.Unix(ttl+1, 0).Sub(now)
 }

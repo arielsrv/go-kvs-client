@@ -73,17 +73,16 @@ func TestLowLevelClient_Save_NilItem(t *testing.T) {
 func TestLowLevelClient_Save_WithTTL_Expires(t *testing.T) {
 	client := newClient(t)
 
-	// NOTE: kvs.Item.TTL is stored as a Unix timestamp with second precision,
-	// so we need a TTL of at least 2 seconds to ensure the value is observable
-	// before expiration regardless of sub-second clock alignment.
-	item := kvs.NewItem("k", testUser{ID: 1, Name: "x"}, 2*time.Second)
+	item := kvs.NewItem("k", testUser{ID: 1, Name: "x"}, time.Second)
 	require.NoError(t, client.Save("k", item))
 
 	got, err := client.Get("k")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 
-	time.Sleep(2500 * time.Millisecond)
+	// Expiration is truncated to whole seconds and the item lives through
+	// that second: at most one second late.
+	time.Sleep(2100 * time.Millisecond)
 
 	got, err = client.Get("k")
 	require.ErrorIs(t, err, kvs.ErrKeyNotFound)

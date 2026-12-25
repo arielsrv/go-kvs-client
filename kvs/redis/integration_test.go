@@ -214,3 +214,20 @@ func TestIntegration_Redis_IntegratesWithGenericClient(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, values, 2)
 }
+
+// A TTL under a second must be stored and expire within about a second, never
+// before the duration asked for.
+func TestIntegration_Redis_SubSecondTTL(t *testing.T) {
+	client := setupRedisClient(t)
+
+	saved := time.Now()
+	require.NoError(t, client.Save("sub-second", kvs.NewItem("sub-second", testUser{ID: 1, Name: "x"}, 500*time.Millisecond)))
+
+	got, err := client.Get("sub-second")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+
+	time.Sleep(time.Until(saved.Add(1600 * time.Millisecond)))
+	_, err = client.Get("sub-second")
+	require.ErrorIs(t, err, kvs.ErrKeyNotFound)
+}
