@@ -74,8 +74,9 @@ func (s settings) validate() error {
 		return errors.New("-ttl must be 0 (no expiry) or at least 1s")
 	case s.keySpace <= 0:
 		return errors.New("-keys must be positive")
-	case s.bulkEvery < 0:
-		return errors.New("-bulk-every must not be negative (0 disables bulk reads)")
+	case s.bulkEvery < 0 || s.bulkEvery == 1:
+		// Only single reads cache users: -bulk-every 1 would never cache any.
+		return errors.New("-bulk-every must be 0 (no bulk reads) or at least 2")
 	case s.corruptPerMil < 0 || s.corruptPerMil > 1000:
 		return errors.New("-corrupt must be between 0 and 1000")
 	}
@@ -200,6 +201,7 @@ func (w workload) loop(ctx context.Context, backends []backend) int {
 	ticker := time.NewTicker(w.settings.interval)
 	defer ticker.Stop()
 
+	singles := 0
 	for requests := 0; ; requests++ {
 		select {
 		case <-ctx.Done():
@@ -213,7 +215,8 @@ func (w workload) loop(ctx context.Context, backends []backend) int {
 			w.listUsers(ctx, backends[(requests/w.settings.bulkEvery)%len(backends)])
 			continue
 		}
-		b := backends[requests%len(backends)]
+		b := backends[singles%len(backends)]
+		singles++
 
 		key := randomUserID(w.settings.keySpace)
 		if randomInt(1000) < w.settings.corruptPerMil {
