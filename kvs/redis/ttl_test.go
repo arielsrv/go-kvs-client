@@ -1,6 +1,7 @@
 package redis_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -20,6 +21,13 @@ func TestRemainingTTL(t *testing.T) {
 		{name: "expiration second still live", ttl: 1_000, want: 700 * time.Millisecond},
 		{name: "later second", ttl: 1_010, want: 10*time.Second + 700*time.Millisecond},
 		{name: "previous second", ttl: 999, want: -300 * time.Millisecond},
+		{name: "long ago", ttl: 1, want: -998*time.Second - 300*time.Millisecond},
+		{name: "beyond a Duration", ttl: math.MaxInt64, want: time.Duration(math.MaxInt64)},
+		{
+			name: "just beyond a Duration",
+			ttl:  1_000 + int64(math.MaxInt64/time.Second),
+			want: time.Duration(math.MaxInt64),
+		},
 	}
 
 	for _, tt := range tests {
@@ -62,4 +70,14 @@ func TestLowLevelClient_SubSecondTTL_IsStored(t *testing.T) {
 	got, err := client.BulkGet([]string{"bulk-sub-second"})
 	require.NoError(t, err)
 	require.Equal(t, 1, got.Len())
+}
+
+// A far-future expiration, such as math.MaxInt64 used as "never", is stored.
+func TestLowLevelClient_FarFutureTTL_IsStored(t *testing.T) {
+	client := newClient(t)
+
+	require.NoError(t, client.Save("forever", &kvs.Item{Key: "forever", Value: "v", TTL: math.MaxInt64}))
+	got, err := client.Get("forever")
+	require.NoError(t, err)
+	require.Equal(t, "forever", got.Key)
 }

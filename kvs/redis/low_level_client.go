@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -247,7 +248,16 @@ func (r *LowLevelClient) resolveTTL(itemTTL int64) (time.Duration, bool) {
 // timestamp, in seconds) has left at now. Writes truncate the expiration to
 // whole seconds, so the item stays live through its expiration second, as in
 // the DynamoDB backend: it expires at most one second late, never early, and
-// a TTL under a second does not expire as it is saved.
+// a TTL under a second does not expire as it is saved. An expiration too far
+// ahead for a [time.Duration] (about 292 years) saturates to the largest one
+// instead of overflowing into the past.
 func remainingTTL(ttl int64, now time.Time) time.Duration {
-	return time.Unix(ttl+1, 0).Sub(now)
+	const maxSeconds = int64(math.MaxInt64 / time.Second)
+
+	seconds := ttl - now.Unix()
+	if seconds >= maxSeconds {
+		return time.Duration(math.MaxInt64)
+	}
+
+	return time.Duration(seconds+1)*time.Second - time.Duration(now.Nanosecond())
 }

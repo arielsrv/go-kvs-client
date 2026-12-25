@@ -4,6 +4,7 @@ package redis_test
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strconv"
 	"testing"
@@ -230,4 +231,14 @@ func TestIntegration_Redis_SubSecondTTL(t *testing.T) {
 	time.Sleep(time.Until(saved.Add(1600 * time.Millisecond)))
 	_, err = client.Get("sub-second")
 	require.ErrorIs(t, err, kvs.ErrKeyNotFound)
+}
+
+// Redis accepts the saturated expiration of a far-future TTL.
+func TestIntegration_Redis_FarFutureTTL(t *testing.T) {
+	client := setupRedisClient(t)
+
+	require.NoError(t, client.Save("forever", &kvs.Item{Key: "forever", Value: testUser{ID: 1, Name: "x"}, TTL: math.MaxInt64}))
+	got, err := client.Get("forever")
+	require.NoError(t, err)
+	require.NotNil(t, got)
 }
