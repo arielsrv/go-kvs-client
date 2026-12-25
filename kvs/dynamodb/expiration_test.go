@@ -38,7 +38,6 @@ func TestLowLevelClient_Get_Expiration(t *testing.T) {
 	}{
 		{name: "no TTL", ttl: 0},
 		{name: "expires in the future", ttl: now.Add(time.Hour).Unix()},
-		{name: "expiration second still live", ttl: now.Unix()},
 		{name: "expired but not deleted yet", ttl: now.Add(-time.Second).Unix(), wantErr: kvs.ErrKeyNotFound},
 		{name: "expired long ago", ttl: now.Add(-48 * time.Hour).Unix(), wantErr: kvs.ErrKeyNotFound},
 	}
@@ -82,6 +81,52 @@ func TestLowLevelClient_BulkGet_SkipsExpiredItems(t *testing.T) {
 		got = append(got, item.Key)
 	}
 	require.Equal(t, []string{"live", "forever"}, got)
+}
+
+func TestExpired(t *testing.T) {
+	now := time.Unix(1_000, 999_000_000) // 1000.999s
+	tests := []struct {
+		name string
+		ttl  int64
+		want bool
+	}{
+		{name: "no TTL", ttl: 0, want: false},
+		{name: "later second", ttl: 1_001, want: false},
+		{name: "expiration second still live", ttl: 1_000, want: false},
+		{name: "previous second", ttl: 999, want: true},
+		{name: "long ago", ttl: 1, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, dynamodb.Expired(tt.ttl, now))
+		})
+	}
+}
+
+// Saving the same item twice must not reuse the default TTL computed for the
+// first save: the caller's item is left unchanged.
+func TestLowLevelClient_Save_DoesNotModifyItem(t *testing.T) {
+	var stored []map[string]types.AttributeValue
+	awsMock := mockdb.NewMockAWSClient(t)
+	awsMock.EXPECT().PutItem(mock.Anything, mock.Anything).
+		RunAndReturn(func(
+			_ context.Context, in *awsdynamodb.PutItemInput, _ ...func(*awsdynamodb.Options),
+		) (*awsdynamodb.PutItemOutput, error) {
+			stored = append(stored, in.Item)
+			return &awsdynamodb.PutItemOutput{}, nil
+		}).Twice()
+
+	client := dynamodb.NewLowLevelClient(awsMock, batchTable, time.Hour)
+	item := kvs.NewItem("1", "one")
+	require.NoError(t, client.Save("1", item))
+	require.Zero(t, item.TTL, "Save must not write the default TTL into the caller's item")
+	require.NoError(t, client.Save("1", item))
+
+	require.Len(t, stored, 2)
+	for _, s := range stored {
+		require.Contains(t, s, dynamodb.TTLName, "the default TTL is stored")
+	}
 }
 
 // End to end: an expired item reads as a cache miss, not a hit.

@@ -143,7 +143,9 @@ func (r *LowLevelClient) Save(key string, kvsItem *kvs.Item) error {
 
 // SaveWithContext stores an item with the specified key using the provided context.
 // The context can be used for cancellation and timeouts.
-// If the item has no TTL and the client has a default TTL, the default TTL is applied.
+// If the item has no TTL and the client has a default TTL, the default TTL is
+// applied to the stored copy: item is not modified, so saving it again applies
+// a fresh default TTL.
 // The item is marshaled to JSON and stored in DynamoDB.
 // Returns an error if the key is empty, the item is nil, marshaling fails, or the save operation fails.
 func (r *LowLevelClient) SaveWithContext(ctx context.Context, key string, item *kvs.Item) error {
@@ -156,7 +158,9 @@ func (r *LowLevelClient) SaveWithContext(ctx context.Context, key string, item *
 	}
 
 	if r.ttl > 0 && item.TTL == 0 {
-		item.TTL = time.Now().Add(r.ttl).Unix()
+		withTTL := *item
+		withTTL.TTL = time.Now().Add(r.ttl).Unix()
+		item = &withTTL
 	}
 
 	bytes, err := json.Marshal(item.Value)
