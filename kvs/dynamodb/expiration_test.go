@@ -1,6 +1,7 @@
 package dynamodb_test
 
 import (
+	"context"
 	"strconv"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ func TestLowLevelClient_Get_Expiration(t *testing.T) {
 	}{
 		{name: "no TTL", ttl: 0},
 		{name: "expires in the future", ttl: now.Add(time.Hour).Unix()},
+		{name: "expiration second still live", ttl: now.Unix()},
 		{name: "expired but not deleted yet", ttl: now.Add(-time.Second).Unix(), wantErr: kvs.ErrKeyNotFound},
 		{name: "expired long ago", ttl: now.Add(-48 * time.Hour).Unix(), wantErr: kvs.ErrKeyNotFound},
 	}
@@ -90,4 +92,31 @@ func TestKVSClient_DynamoDB_ExpiredItemIsAMiss(t *testing.T) {
 
 	_, err := kvs.NewKVSClient[string](dynamodb.NewLowLevelClient(awsMock, batchTable)).Get("1")
 	require.ErrorIs(t, err, kvs.ErrKeyNotFound)
+}
+
+// A TTL under a second is truncated to the current second on write; the item
+// must still be readable right after it is saved.
+func TestLowLevelClient_SubSecondTTL_IsReadableRightAway(t *testing.T) {
+	var stored map[string]types.AttributeValue
+	awsMock := mockdb.NewMockAWSClient(t)
+	awsMock.EXPECT().PutItem(mock.Anything, mock.Anything).
+		RunAndReturn(func(
+			_ context.Context, in *awsdynamodb.PutItemInput, _ ...func(*awsdynamodb.Options),
+		) (*awsdynamodb.PutItemOutput, error) {
+			stored = in.Item
+			return &awsdynamodb.PutItemOutput{}, nil
+		}).Once()
+	awsMock.EXPECT().GetItem(mock.Anything, mock.Anything).
+		RunAndReturn(func(
+			context.Context, *awsdynamodb.GetItemInput, ...func(*awsdynamodb.Options),
+		) (*awsdynamodb.GetItemOutput, error) {
+			return &awsdynamodb.GetItemOutput{Item: stored}, nil
+		}).Once()
+
+	client := dynamodb.NewLowLevelClient(awsMock, batchTable, 500*time.Millisecond)
+	require.NoError(t, client.Save("1", kvs.NewItem("1", "one")))
+
+	item, err := client.Get("1")
+	require.NoError(t, err)
+	require.Equal(t, "1", item.Key)
 }

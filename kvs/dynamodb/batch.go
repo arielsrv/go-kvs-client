@@ -45,8 +45,12 @@ func waitBeforeRetry(ctx context.Context, retry int) error {
 // in the background, typically within a few days, and serves them until then,
 // so reads must filter them out:
 // https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html
+//
+// Writes truncate the expiration to whole seconds, so an item stays live
+// through its expiration second: it expires at most one second late, never
+// early, and a TTL under a second does not expire before it is read back.
 func expired(ttl int64, now time.Time) bool {
-	return ttl > 0 && ttl <= now.Unix()
+	return ttl > 0 && ttl < now.Unix()
 }
 
 func unprocessedError(count int) error {
