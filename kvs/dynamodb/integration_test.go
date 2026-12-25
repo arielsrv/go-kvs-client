@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -188,4 +189,32 @@ func TestIntegration_DynamoDB_ContainerName(t *testing.T) {
 func TestIntegration_DynamoDB_TableName(t *testing.T) {
 	client := setupLocalStackDynamoDB(t)
 	require.Equal(t, integrationTableName, client.TableName())
+}
+
+// DynamoDB keeps expired items until its Time to Live process deletes them, so
+// the client must filter them on read.
+func TestIntegration_DynamoDB_ExpiredItemsAreNotServed(t *testing.T) {
+	client := setupLocalStackDynamoDB(t)
+	ctx := context.Background()
+	past := time.Now().Add(-time.Minute).Unix()
+
+	require.NoError(t, client.SaveWithContext(ctx, "expired", &kvs.Item{Key: "expired", Value: "stale", TTL: past}))
+	require.NoError(t, client.SaveWithContext(ctx, "live", kvs.NewItem("live", "fresh", time.Hour)))
+
+	raw, err := client.AWSClient.GetItem(ctx, &awsdynamodb.GetItemInput{
+		TableName: aws.String(integrationTableName),
+		Key:       map[string]types.AttributeValue{kvsdynamo.KeyName: &types.AttributeValueMemberS{Value: "expired"}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, raw.Item, "DynamoDB still stores the expired item")
+
+	_, err = client.GetWithContext(ctx, "expired")
+	require.ErrorIs(t, err, kvs.ErrKeyNotFound)
+
+	items, err := client.BulkGetWithContext(ctx, []string{"expired", "live"})
+	require.NoError(t, err)
+	require.Equal(t, 1, items.Len())
+	for item := range items.All() {
+		require.Equal(t, "live", item.Key)
+	}
 }

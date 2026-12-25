@@ -1,0 +1,93 @@
+package dynamodb_test
+
+import (
+	"strconv"
+	"testing"
+	"time"
+
+	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/arielsrv/go-kvs-client/kvs"
+	"github.com/arielsrv/go-kvs-client/kvs/dynamodb"
+	mockdb "github.com/arielsrv/go-kvs-client/resources/mocks/kvs/dynamodb"
+)
+
+// storedItem is an item as DynamoDB returns it, with an optional TTL.
+func storedItem(key string, ttl int64) map[string]types.AttributeValue {
+	item := map[string]types.AttributeValue{
+		dynamodb.KeyName:   &types.AttributeValueMemberS{Value: key},
+		dynamodb.ValueName: &types.AttributeValueMemberS{Value: `"` + key + `"`},
+	}
+	if ttl != 0 {
+		item[dynamodb.TTLName] = &types.AttributeValueMemberN{Value: strconv.FormatInt(ttl, 10)}
+	}
+
+	return item
+}
+
+func TestLowLevelClient_Get_Expiration(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		wantErr error
+		name    string
+		ttl     int64
+	}{
+		{name: "no TTL", ttl: 0},
+		{name: "expires in the future", ttl: now.Add(time.Hour).Unix()},
+		{name: "expired but not deleted yet", ttl: now.Add(-time.Second).Unix(), wantErr: kvs.ErrKeyNotFound},
+		{name: "expired long ago", ttl: now.Add(-48 * time.Hour).Unix(), wantErr: kvs.ErrKeyNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			awsMock := mockdb.NewMockAWSClient(t)
+			awsMock.EXPECT().GetItem(mock.Anything, mock.Anything).
+				Return(&awsdynamodb.GetItemOutput{Item: storedItem("1", tt.ttl)}, nil).Once()
+
+			item, err := dynamodb.NewLowLevelClient(awsMock, batchTable).Get("1")
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Nil(t, item)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "1", item.Key)
+			require.Equal(t, tt.ttl, item.TTL)
+		})
+	}
+}
+
+func TestLowLevelClient_BulkGet_SkipsExpiredItems(t *testing.T) {
+	now := time.Now()
+	awsMock := mockdb.NewMockAWSClient(t)
+	awsMock.EXPECT().BatchGetItem(mock.Anything, mock.Anything).
+		Return(&awsdynamodb.BatchGetItemOutput{
+			Responses: map[string][]map[string]types.AttributeValue{batchTable: {
+				storedItem("live", now.Add(time.Hour).Unix()),
+				storedItem("expired", now.Add(-time.Minute).Unix()),
+				storedItem("forever", 0),
+			}},
+		}, nil).Once()
+
+	items, err := dynamodb.NewLowLevelClient(awsMock, batchTable).BulkGet([]string{"live", "expired", "forever"})
+	require.NoError(t, err)
+
+	got := make([]string, 0, items.Len())
+	for item := range items.All() {
+		got = append(got, item.Key)
+	}
+	require.Equal(t, []string{"live", "forever"}, got)
+}
+
+// End to end: an expired item reads as a cache miss, not a hit.
+func TestKVSClient_DynamoDB_ExpiredItemIsAMiss(t *testing.T) {
+	awsMock := mockdb.NewMockAWSClient(t)
+	awsMock.EXPECT().GetItem(mock.Anything, mock.Anything).
+		Return(&awsdynamodb.GetItemOutput{Item: storedItem("1", time.Now().Add(-time.Second).Unix())}, nil).Once()
+
+	_, err := kvs.NewKVSClient[string](dynamodb.NewLowLevelClient(awsMock, batchTable)).Get("1")
+	require.ErrorIs(t, err, kvs.ErrKeyNotFound)
+}

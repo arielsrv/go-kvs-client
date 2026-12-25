@@ -83,6 +83,8 @@ func (r *LowLevelClient) Get(key string) (*kvs.Item, error) {
 // The context can be used for cancellation and timeouts.
 // This method uses a singleflight to deduplicate concurrent reads for the same key.
 // Returns the item if found, or an error if not found or if retrieval fails.
+// An item whose TTL has passed is reported as not found ([kvs.ErrKeyNotFound]),
+// even if DynamoDB has not deleted it yet.
 func (r *LowLevelClient) GetWithContext(ctx context.Context, key string) (*kvs.Item, error) {
 	if strings.TrimSpace(key) == "" {
 		return nil, kvs.ErrEmptyKey
@@ -113,6 +115,9 @@ func (r *LowLevelClient) GetWithContext(ctx context.Context, key string) (*kvs.I
 			err = attributevalue.UnmarshalMap(getItemOutput.Item, &item)
 			if err != nil {
 				return nil, err
+			}
+			if expired(item.TTL, time.Now()) {
+				return nil, kvs.ErrKeyNotFound
 			}
 
 			return &kvs.Item{
@@ -182,6 +187,7 @@ func (r *LowLevelClient) BulkGet(keys []string) (*kvs.Items, error) {
 // This method has a limit of 100 keys per request.
 // Returns a collection of items that were found, or an error if retrieval fails.
 // If more than 100 keys are provided, ErrTooManyKeys is returned.
+// Items whose TTL has passed are skipped, like missing keys.
 // Keys that DynamoDB leaves unprocessed are retried with exponential backoff;
 // if some remain after [MaxBatchAttempts] requests, [ErrUnprocessed] is
 // returned.
@@ -241,7 +247,11 @@ func addResponses(items *kvs.Items, responses map[string][]map[string]types.Attr
 			return err
 		}
 
+		now := time.Now()
 		for i := range item {
+			if expired(item[i].TTL, now) {
+				continue
+			}
 			items.Add(&kvs.Item{
 				Key:   item[i].Key,
 				Value: item[i].Value,

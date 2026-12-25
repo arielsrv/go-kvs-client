@@ -40,6 +40,15 @@ func waitBeforeRetry(ctx context.Context, retry int) error {
 	}
 }
 
+// expired reports whether an item whose TTL attribute is ttl (a Unix
+// timestamp, zero for none) has expired at now. DynamoDB deletes expired items
+// in the background, typically within a few days, and serves them until then,
+// so reads must filter them out:
+// https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html
+func expired(ttl int64, now time.Time) bool {
+	return ttl > 0 && ttl <= now.Unix()
+}
+
 func unprocessedError(count int) error {
 	return fmt.Errorf("%w: %d left after %d attempts", ErrUnprocessed, count, MaxBatchAttempts)
 }
