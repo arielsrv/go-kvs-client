@@ -39,6 +39,10 @@
 // now. When it is omitted, the backend's default TTL applies, if one was
 // configured. A zero default means items do not expire.
 //
+// Expirations are kept in whole seconds, rounded down. Both backends keep an
+// item through its expiration second, so it expires at most a second after
+// its TTL, never before.
+//
 // # Errors
 //
 // Failures are reported with the sentinel errors of type [KeyValueError], such

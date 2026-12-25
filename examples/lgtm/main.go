@@ -69,9 +69,8 @@ func (s settings) validate() error {
 		return errors.New("-duration must not be negative")
 	case s.interval <= 0:
 		return errors.New("-interval must be positive")
-	case s.cacheTTL < 0 || (s.cacheTTL > 0 && s.cacheTTL < time.Second):
-		// Item TTLs are whole Unix seconds: a shorter one can expire as it is saved.
-		return errors.New("-ttl must be 0 (no expiry) or at least 1s")
+	case s.cacheTTL < 0:
+		return errors.New("-ttl must not be negative")
 	case s.keySpace <= 0:
 		return errors.New("-keys must be positive")
 	case s.bulkEvery < 0 || s.bulkEvery == 1:

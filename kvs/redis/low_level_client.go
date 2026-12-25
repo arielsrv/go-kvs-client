@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -111,7 +112,9 @@ func (r *LowLevelClient) Save(key string, item *kvs.Item) error {
 // The value is marshalled to JSON; the resulting string is what gets stored
 // in Redis. TTL semantics:
 //   - if item.TTL > 0 it is interpreted as a Unix timestamp and converted to
-//     the remaining duration; if it has already elapsed, the call is a no-op.
+//     the time left until the end of that second (the item stays live through
+//     its expiration second, as with DynamoDB); if that has already elapsed,
+//     the call is a no-op.
 //   - otherwise, the builder default (r.ttl) is used (zero means "no expiration").
 func (r *LowLevelClient) SaveWithContext(ctx context.Context, key string, item *kvs.Item) error {
 	if strings.TrimSpace(key) == "" {
@@ -232,11 +235,29 @@ func (r *LowLevelClient) fullKey(key string) string {
 // its TTL is already in the past.
 func (r *LowLevelClient) resolveTTL(itemTTL int64) (time.Duration, bool) {
 	if itemTTL > 0 {
-		remaining := time.Until(time.Unix(itemTTL, 0))
+		remaining := remainingTTL(itemTTL, time.Now())
 		if remaining <= 0 {
 			return 0, true
 		}
 		return remaining, false
 	}
 	return r.ttl, false
+}
+
+// remainingTTL returns how long an item whose TTL attribute is ttl (a Unix
+// timestamp, in seconds) has left at now. Writes truncate the expiration to
+// whole seconds, so the item stays live through its expiration second, as in
+// the DynamoDB backend: it expires at most one second late, never early, and
+// a TTL under a second does not expire as it is saved. An expiration too far
+// ahead for a [time.Duration] (about 292 years) saturates to the largest one
+// instead of overflowing into the past.
+func remainingTTL(ttl int64, now time.Time) time.Duration {
+	const maxSeconds = int64(math.MaxInt64 / time.Second)
+
+	seconds := ttl - now.Unix()
+	if seconds >= maxSeconds {
+		return time.Duration(math.MaxInt64)
+	}
+
+	return time.Duration(seconds+1)*time.Second - time.Duration(now.Nanosecond())
 }
