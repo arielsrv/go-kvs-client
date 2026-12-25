@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -217,4 +218,57 @@ func TestIntegration_DynamoDB_ExpiredItemsAreNotServed(t *testing.T) {
 	for item := range items.All() {
 		require.Equal(t, "live", item.Key)
 	}
+}
+
+// DynamoDB rejects repeated keys, empty requests and writes of more than 25
+// items; the client must accept them as Redis does.
+func TestIntegration_DynamoDB_BulkInputsRedisAccepts(t *testing.T) {
+	client := setupLocalStackDynamoDB(t)
+	ctx := context.Background()
+
+	require.NoError(t, client.BulkSaveWithContext(ctx, new(kvs.Items)))
+	empty, err := client.BulkGetWithContext(ctx, nil)
+	require.NoError(t, err)
+	require.Zero(t, empty.Len())
+
+	items := new(kvs.Items)
+	keys := make([]string, 60)
+	for i := range keys {
+		keys[i] = "k" + strconv.Itoa(i)
+		items.Add(kvs.NewItem(keys[i], i))
+	}
+	items.Add(kvs.NewItem("k0", "last"))
+	require.NoError(t, client.BulkSaveWithContext(ctx, items), "60 items, one key twice")
+
+	got, err := client.BulkGetWithContext(ctx, keys[:50])
+	require.NoError(t, err)
+	require.Equal(t, 50, got.Len(), "all saved")
+
+	got, err = client.BulkGetWithContext(ctx, []string{"k2", "k0", "missing", "k2"})
+	require.NoError(t, err)
+	var order []string
+	for item := range got.All() {
+		order = append(order, item.Key)
+		if item.Key == "k0" {
+			require.JSONEq(t, `"last"`, item.Value.(string), "last item for a key wins")
+		}
+	}
+	require.Equal(t, []string{"k2", "k0", "k2"}, order)
+}
+
+func TestIntegration_DynamoDB_BulkSave_AppliesDefaultTTL(t *testing.T) {
+	base := setupLocalStackDynamoDB(t)
+	client := kvsdynamo.NewLowLevelClient(base.AWSClient, integrationTableName, time.Hour)
+	ctx := context.Background()
+
+	items := new(kvs.Items)
+	items.Add(kvs.NewItem("bulk-ttl", "v"))
+	require.NoError(t, client.BulkSaveWithContext(ctx, items))
+
+	raw, err := client.AWSClient.GetItem(ctx, &awsdynamodb.GetItemInput{
+		TableName: aws.String(integrationTableName),
+		Key:       map[string]types.AttributeValue{kvsdynamo.KeyName: &types.AttributeValueMemberS{Value: "bulk-ttl"}},
+	})
+	require.NoError(t, err)
+	require.Contains(t, raw.Item, kvsdynamo.TTLName, "BulkSave stores the default TTL")
 }

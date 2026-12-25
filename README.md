@@ -193,7 +193,7 @@ The public `kvs.Client[T any]` interface:
 | Method | Description |
 | --- | --- |
 | `Get(key string) (*T, error)` | Retrieve a single item by key. |
-| `BulkGet(keys []string) ([]T, error)` | Retrieve multiple items by keys. |
+| `BulkGet(keys []string) ([]T, error)` | Retrieve multiple items by keys, in the order of `keys`; missing keys are skipped. |
 | `Save(key string, item *T, ttl ...time.Duration) error` | Store an item, optionally with TTL. |
 | `BulkSave(items []T, keyMapper KeyMapperFunc[T], ttl ...time.Duration) error` | Store multiple items; `keyMapper` extracts the key from each item. |
 | `GetWithContext`, `BulkGetWithContext`, `SaveWithContext`, `BulkSaveWithContext` | Context-aware variants of the above. |

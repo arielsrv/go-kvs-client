@@ -40,6 +40,30 @@ func waitBeforeRetry(ctx context.Context, retry int) error {
 	}
 }
 
+// maxBatchWriteItems is the most writes DynamoDB accepts in one
+// BatchWriteItem request.
+const maxBatchWriteItems = 25
+
+// inRequestOrder returns the found items in the order of keys, once per
+// occurrence of a key, as a Redis MGET does. DynamoDB returns them in no
+// particular order and each key once.
+func inRequestOrder(keys []string, found *kvs.Items) *kvs.Items {
+	byKey := make(map[string]*kvs.Item, found.Len())
+	for item := range found.All() {
+		byKey[item.Key] = item
+	}
+
+	items := new(kvs.Items)
+	for _, key := range keys {
+		if item, ok := byKey[key]; ok {
+			duplicate := *item
+			items.Add(&duplicate)
+		}
+	}
+
+	return items
+}
+
 // expired reports whether an item whose TTL attribute is ttl (a Unix
 // timestamp, zero for none) has expired at now. DynamoDB deletes expired items
 // in the background, typically within a few days, and serves them until then,
