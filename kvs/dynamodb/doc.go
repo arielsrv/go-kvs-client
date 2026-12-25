@@ -2,8 +2,10 @@
 //
 // Each item is stored in a single table as three attributes: the key
 // ([KeyName]), the JSON-encoded value ([ValueName]) and, when set, the
-// expiration as a Unix timestamp ([TTLName]). Enable DynamoDB's Time to Live
-// on the [TTLName] attribute for expired items to be removed.
+// expiration as a Unix timestamp ([TTLName]). Reads treat an item whose
+// expiration has passed as missing. DynamoDB keeps such items until its Time
+// to Live process deletes them, which can take days, so enable Time to Live on
+// the [TTLName] attribute for storage to be reclaimed.
 //
 // # Usage
 //
