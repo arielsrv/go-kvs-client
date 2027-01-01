@@ -10,7 +10,7 @@ replace github.com/arielsrv/go-kvs-client => ../
 
 require (
 	github.com/arielsrv/go-kvs-client v1.4.0
-	github.com/aws/aws-sdk-go-v2 v1.51.2
+	github.com/aws/aws-sdk-go-v2 v1.51.3
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.3
